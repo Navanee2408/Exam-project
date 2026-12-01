@@ -1,0 +1,325 @@
+import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertCircle,
+  Award,
+  CheckCircle2,
+  Loader2,
+  Lock,
+  Mail,
+  X,
+} from 'lucide-react';
+import ExamCard from '../../components/ExamCard';
+import StatusBadge from '../../components/StatusBadge';
+import { useAuth } from '../../context/AuthContext';
+import { useExamPortal } from '../../context/ExamPortalContext';
+import { examService } from '../../services/examService';
+import { formatDateTime } from '../../utils/dateUtils';
+
+export default function StudentDashboard() {
+  const { user } = useAuth();
+  const { exams, results, getStudentAttemptsForExam } = useExamPortal();
+  const navigate = useNavigate();
+
+  const [passwordModalExam, setPasswordModalExam] = useState(null);
+  const [examPasswordInput, setExamPasswordInput] = useState('');
+  const [pwError, setPwError] = useState('');
+  const [verifyingPw, setVerifyingPw] = useState(false);
+
+  // Every published/live/completed exam is visible to ALL authenticated @student.tce.edu.in students
+  const visibleExams = useMemo(() => {
+    return exams.filter((ex) => ex.status !== 'Draft' && ex.status !== 'Cancelled');
+  }, [exams]);
+
+  const studentResults = useMemo(
+    () => results.filter((r) => r.studentId === user?.id || r.email === user?.email),
+    [results, user]
+  );
+
+  const availableExams = useMemo(
+    () =>
+      visibleExams.filter((ex) => {
+        if (ex.status === 'Completed') return false;
+        const latest = user ? getStudentAttemptsForExam(user.id, ex.id)[0] : null;
+        if (latest?.status === 'Submitted') return false;
+        return true;
+      }),
+    [visibleExams, getStudentAttemptsForExam, user]
+  );
+
+  const completedExams = useMemo(
+    () =>
+      visibleExams.filter((ex) => {
+        const latest = user ? getStudentAttemptsForExam(user.id, ex.id)[0] : null;
+        return ex.status === 'Completed' || latest?.status === 'Submitted';
+      }),
+    [visibleExams, getStudentAttemptsForExam, user]
+  );
+
+  const openPasswordModal = (exam) => {
+    setPasswordModalExam(exam);
+    setExamPasswordInput('');
+    setPwError('');
+  };
+
+  const handleVerifyPassword = async (e) => {
+    e.preventDefault();
+    if (!passwordModalExam || !user) return;
+    setPwError('');
+    setVerifyingPw(true);
+    try {
+      await examService.verifyExamPassword({
+        examId: passwordModalExam.id,
+        password: examPasswordInput,
+      });
+      sessionStorage.setItem(
+        `tce_verified_exam_${user.id}_${passwordModalExam.id}`,
+        'verified'
+      );
+      const targetId = passwordModalExam.id;
+      setPasswordModalExam(null);
+      navigate(`/student/exam/${targetId}`);
+    } catch (err) {
+      setPwError(err.message || 'Invalid Examination Password');
+    } finally {
+      setVerifyingPw(false);
+    }
+  };
+
+  const handleViewResult = (exam) => {
+    const matched = studentResults.find((r) => r.examId === exam.id);
+    if (matched) navigate(`/student/results/${matched.id}`);
+    else navigate('/student/results');
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Compact Student Profile Strip */}
+      <div className="bg-white border border-tce-border rounded-md shadow-card p-4 border-l-4 border-l-tce-maroon flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-full bg-tce-blue text-white font-heading font-bold text-sm flex items-center justify-center shrink-0">
+            {user?.avatarInitials || user?.name?.slice(0, 2).toUpperCase()}
+          </div>
+          <div>
+            <h2 className="text-sm lg:text-base font-heading font-bold text-tce-charcoal">
+              {user?.name}
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-tce-muted mt-0.5">
+              <span className="font-mono font-semibold text-tce-maroon">
+                Reg. No: {user?.registerNumber}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Mail className="w-3.5 h-3.5 text-tce-blue" />
+                {user?.email}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 space-y-4">
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-heading font-bold text-tce-charcoal uppercase tracking-wide">
+              Available Examinations ({availableExams.length})
+            </h3>
+            {availableExams.length === 0 ? (
+              <div className="bg-white border border-tce-border rounded-md p-6 text-center text-xs text-tce-muted">
+                No published or live examinations available right now.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {availableExams.map((exam) => {
+                  const latestAttempt = user
+                    ? getStudentAttemptsForExam(user.id, exam.id)[0] || null
+                    : null;
+                  const hasRes = studentResults.some((r) => r.examId === exam.id);
+                  return (
+                    <ExamCard
+                      key={exam.id}
+                      exam={exam}
+                      latestAttempt={latestAttempt}
+                      hasResult={hasRes}
+                      onEnterExam={openPasswordModal}
+                      onViewResult={handleViewResult}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            <h3 className="text-xs font-heading font-bold text-tce-charcoal uppercase tracking-wide flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-tce-green" />
+              Completed Examinations ({completedExams.length})
+            </h3>
+            {completedExams.length === 0 ? (
+              <div className="bg-white border border-tce-border rounded-md p-5 text-center text-xs text-tce-muted">
+                No completed examinations yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {completedExams.map((exam) => {
+                  const latestAttempt = user
+                    ? getStudentAttemptsForExam(user.id, exam.id)[0] || null
+                    : null;
+                  const hasRes = studentResults.some((r) => r.examId === exam.id);
+                  return (
+                    <ExamCard
+                      key={exam.id}
+                      exam={exam}
+                      latestAttempt={latestAttempt}
+                      hasResult={hasRes}
+                      onEnterExam={openPasswordModal}
+                      onViewResult={handleViewResult}
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Previous Results */}
+        <div className="lg:col-span-4 bg-white border border-tce-border rounded-md shadow-card overflow-hidden flex flex-col">
+          <div className="px-4 py-3 border-b border-tce-border bg-tce-surface/60 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Award className="w-4 h-4 text-tce-maroon" />
+              <h3 className="text-xs font-heading font-bold text-tce-charcoal uppercase">
+                Previous Results
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/student/results')}
+              className="text-xs font-medium text-tce-blue hover:underline"
+            >
+              View All
+            </button>
+          </div>
+
+          <div className="divide-y divide-tce-border flex-1 overflow-y-auto max-h-[420px]">
+            {studentResults.length === 0 ? (
+              <div className="p-6 text-center text-xs text-tce-muted">
+                No examination results recorded yet.
+              </div>
+            ) : (
+              studentResults.map((r) => (
+                <div
+                  key={r.id}
+                  onClick={() => navigate(`/student/results/${r.id}`)}
+                  className="p-3.5 hover:bg-tce-surface/70 cursor-pointer transition-colors space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="text-xs font-semibold text-tce-charcoal leading-snug">
+                      {r.examTitle}
+                    </p>
+                    <StatusBadge
+                      status={
+                        r.attemptStatus === 'TERMINATED'
+                          ? 'TERMINATED'
+                          : r.passed
+                          ? 'PASS'
+                          : 'FAIL'
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-tce-muted">
+                    <span>
+                      Attempt #{r.attemptNumber || 1} •{' '}
+                      <strong className="text-tce-charcoal">
+                        {r.obtainedMarks}/{r.maxMarks}
+                      </strong>{' '}
+                      ({r.percentage}%)
+                    </span>
+                    <span>{formatDateTime(r.submittedAt)}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Exam Password Verification Modal */}
+      {passwordModalExam && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-md w-full overflow-hidden">
+            <div className="px-5 py-3.5 bg-tce-surface border-b border-tce-border flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-tce-maroon" />
+                <h3 className="text-sm font-heading font-bold text-tce-charcoal">
+                  Examination Password Verification
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalExam(null)}
+                className="text-tce-muted hover:text-tce-charcoal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleVerifyPassword} className="p-5 space-y-4">
+              <div className="bg-tce-surface border border-tce-border rounded p-3 space-y-1 text-xs">
+                <p>
+                  <span className="text-tce-muted">Examination:</span>{' '}
+                  <strong className="text-tce-charcoal">{passwordModalExam.title}</strong>
+                </p>
+                <p>
+                  <span className="text-tce-muted">Candidate:</span>{' '}
+                  <strong className="text-tce-charcoal">
+                    {user?.name} ({user?.registerNumber})
+                  </strong>
+                </p>
+              </div>
+
+              {pwError && (
+                <div className="p-2.5 rounded bg-tce-maroon-tint border border-red-200 flex items-center gap-2 text-xs text-tce-maroon font-medium">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{pwError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-tce-charcoal mb-1">
+                  Enter Examination Password
+                </label>
+                <input
+                  type="password"
+                  value={examPasswordInput}
+                  onChange={(e) => setExamPasswordInput(e.target.value)}
+                  placeholder="Enter password provided by invigilator"
+                  className="w-full px-3 py-2 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue font-mono"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalExam(null)}
+                  className="px-3.5 py-2 rounded text-xs font-medium border border-tce-border text-tce-charcoal hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={verifyingPw}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white disabled:opacity-60"
+                >
+                  {verifyingPw && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Enter Examination
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

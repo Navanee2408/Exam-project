@@ -1,0 +1,76 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --tce-maroon: #810100;
+  --tce-maroon-dark: #5e0808;
+  --tce-maroon-tint: #fdf3f3;
+  --tce-blue: #002060;
+  --tce-blue-dark: #102540;
+  --tce-blue-tint: #f0f4fa;
+  --tce-green: #1b6e41;
+  --tce-purple: #5b3a82;
+  --tce-surface: #f7f7f5;
+  --tce-card: #ffffff;
+  --tce-border: #e2e4e8;
+  --tce-charcoal: #1f242d;
+  --tce-muted: #5a6270;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: 'Roboto', system-ui, -apple-system, sans-serif;
+    color: var(--tce-charcoal);
+    background-color: var(--tce-surface);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  .font-heading {
+    font-family: 'Montserrat', system-ui, sans-serif;
+  }
+}
+
+/* Subtle institutional scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f2f4;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c4c8d0;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #9aa0ab;
+}
+
+/* Clean A4 print styling for Result Page */
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
