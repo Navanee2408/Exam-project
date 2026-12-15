@@ -18,19 +18,19 @@ export default function QuestionCard({
   const optionKeys = ['A', 'B', 'C', 'D'];
 
   return (
-    <div className="bg-white border border-tce-border rounded-md shadow-card p-5 flex flex-col gap-4">
+    <div className="bg-white border border-tce-border rounded-md shadow-card p-3.5 sm:p-5 flex flex-col gap-3.5 sm:gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-tce-border">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <span className="px-2.5 py-0.5 rounded bg-tce-blue text-white text-xs font-heading font-bold">
             Question {index + 1} of {total}
           </span>
-          <span className="text-xs text-tce-muted font-medium">
+          <span className="text-xs text-tce-muted font-medium break-words">
             {question.subject}
             {question.topic ? ` • ${question.topic}` : ''}
           </span>
         </div>
 
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="px-2 py-0.5 rounded bg-tce-surface border border-tce-border text-tce-charcoal font-medium">
             +{question.marks} Marks
           </span>
@@ -42,7 +42,7 @@ export default function QuestionCard({
         </div>
       </div>
 
-      <div className="text-sm lg:text-[15px] font-medium text-tce-charcoal leading-relaxed">
+      <div className="text-sm sm:text-[15px] font-medium text-tce-charcoal leading-relaxed break-words">
         {question.questionText}
       </div>
 
@@ -52,7 +52,7 @@ export default function QuestionCard({
           return (
             <label
               key={key}
-              className={`flex items-start gap-3 p-3 rounded-md border transition-colors ${
+              className={`flex items-start gap-3 min-h-[48px] p-3 sm:p-3.5 rounded-md border transition-colors ${
                 disabled ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'
               } ${
                 isSelected
@@ -78,7 +78,7 @@ export default function QuestionCard({
               >
                 {key}
               </span>
-              <span className="text-sm text-tce-charcoal leading-snug pt-0.5">
+              <span className="text-sm text-tce-charcoal leading-snug pt-0.5 break-words min-w-0">
                 {question.options[key]}
               </span>
             </label>
@@ -91,7 +91,7 @@ export default function QuestionCard({
           type="button"
           disabled={disabled}
           onClick={() => onToggleReview(question.id)}
-          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border transition-colors disabled:opacity-50 ${
+          className={`inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 rounded text-xs font-medium border transition-colors disabled:opacity-50 ${
             isMarkedForReview
               ? 'bg-tce-purple-tint border-tce-purple text-tce-purple'
               : 'bg-white border-tce-border text-tce-charcoal hover:bg-tce-surface'

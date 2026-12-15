@@ -13,9 +13,12 @@ import ManageExams from '../pages/admin/ManageExams';
 import QuestionBank from '../pages/admin/QuestionBank';
 import ExamMonitoring from '../pages/admin/ExamMonitoring';
 import StudentActivityDetails from '../pages/admin/StudentActivityDetails';
+import StudentManagement from '../pages/admin/StudentManagement';
+import AdminProfile from '../pages/admin/AdminProfile';
 import StudentResults from '../pages/admin/StudentResults';
 
 import StudentDashboard from '../pages/student/StudentDashboard';
+import StudentProfile from '../pages/student/StudentProfile';
 import ExamInterface from '../pages/student/ExamInterface';
 import ResultPage from '../pages/student/ResultPage';
 
@@ -57,7 +60,9 @@ export default function AppRoutes() {
         <Route path="questions" element={<QuestionBank />} />
         <Route path="monitoring" element={<ExamMonitoring />} />
         <Route path="monitoring/:attemptId" element={<StudentActivityDetails />} />
+        <Route path="students" element={<StudentManagement />} />
         <Route path="results" element={<StudentResults />} />
+        <Route path="profile" element={<AdminProfile />} />
       </Route>
 
       {/* Student Portal Routes */}
@@ -72,6 +77,7 @@ export default function AppRoutes() {
         <Route index element={<StudentDashboard />} />
         <Route path="results" element={<ResultPage />} />
         <Route path="results/:resultId" element={<ResultPage />} />
+        <Route path="profile" element={<StudentProfile />} />
       </Route>
 
       {/* Distraction-free Mandatory Fullscreen Examination Screen */}

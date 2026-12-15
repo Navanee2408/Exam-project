@@ -15,12 +15,12 @@ export default function Navbar({
   const unreadCount = alerts.filter((a) => !a.read).length;
 
   return (
-    <header className="h-14 bg-white border-b border-tce-border px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0 no-print">
-      <div className="flex items-center gap-3 min-w-0">
+    <header className="min-h-[3.5rem] bg-white border-b border-tce-border px-3 sm:px-4 lg:px-6 py-2 flex items-center justify-between gap-2 sm:gap-4 shrink-0 no-print">
+      <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileSidebar}
-          className="lg:hidden p-1.5 rounded border border-tce-border text-tce-charcoal hover:bg-gray-50"
+          className="lg:hidden p-2 rounded border border-tce-border text-tce-charcoal hover:bg-gray-50 shrink-0"
           aria-label="Open menu"
         >
           <Menu className="w-4 h-4" />
@@ -38,7 +38,7 @@ export default function Navbar({
       <div className="flex items-center gap-3 shrink-0">
         <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-tce-surface border border-tce-border text-[11px] text-tce-muted">
           <ShieldCheck className="w-3.5 h-3.5 text-tce-blue" />
-          Prototype Session
+          Authenticated Session
         </span>
 
         {role === 'ADMIN' && (
@@ -58,7 +58,7 @@ export default function Navbar({
             </button>
 
             {showAlerts && (
-              <div className="absolute right-0 mt-2 w-80 bg-white border border-tce-border rounded-md shadow-elevated z-50 overflow-hidden">
+              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-xs bg-white border border-tce-border rounded-md shadow-elevated z-50 overflow-hidden">
                 <div className="px-3.5 py-2.5 bg-tce-surface border-b border-tce-border flex items-center justify-between">
                   <span className="text-xs font-heading font-semibold text-tce-charcoal">
                     Monitoring Notifications
@@ -105,15 +105,25 @@ export default function Navbar({
         )}
 
         <div className="flex items-center gap-2 pl-2 border-l border-tce-border">
-          <div className="w-8 h-8 rounded-full bg-tce-blue text-white text-xs font-heading font-bold flex items-center justify-center">
-            {user?.avatarInitials || user?.name?.slice(0, 2).toUpperCase() || 'TC'}
-          </div>
+          {user?.avatarUrl ? (
+            <img
+              src={user.avatarUrl}
+              alt={user?.name || 'User avatar'}
+              className="w-8 h-8 rounded-full object-cover border border-tce-border"
+            />
+          ) : (
+            <div className="w-8 h-8 rounded-full bg-tce-blue text-white text-xs font-heading font-bold flex items-center justify-center">
+              {user?.avatarInitials || user?.name?.slice(0, 2).toUpperCase() || 'TC'}
+            </div>
+          )}
           <div className="hidden sm:block text-left leading-tight">
             <p className="text-xs font-semibold text-tce-charcoal max-w-[140px] truncate">
               {user?.name}
             </p>
             <p className="text-[10px] text-tce-muted max-w-[140px] truncate">
-              {role === 'ADMIN' ? user?.designation || 'Administrator' : user?.registerNumber}
+              {role === 'ADMIN'
+                ? user?.designation || 'Administrator'
+                : user?.registerNumber || 'Reg. No. Not Provided'}
             </p>
           </div>
         </div>

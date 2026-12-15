@@ -23,6 +23,8 @@
   body,
   #root {
     height: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
     font-family: 'Roboto', system-ui, -apple-system, sans-serif;
     color: var(--tce-charcoal);
     background-color: var(--tce-surface);

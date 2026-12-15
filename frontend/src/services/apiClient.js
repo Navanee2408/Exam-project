@@ -28,8 +28,20 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      sessionStorage.removeItem('tce_exam_auth_token');
+    const requestUrl = error.config?.url || '';
+    const isLoginAttempt =
+      requestUrl.includes('/auth/google') || requestUrl.includes('/auth/admin/login');
+
+    if (error.response?.status === 401 && !isLoginAttempt) {
+      try {
+        sessionStorage.removeItem('tce_exam_auth_token');
+        sessionStorage.removeItem('tce_exam_session_v1');
+      } catch {
+        // ignore storage errors
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('tce:auth-expired'));
+      }
     }
     return Promise.reject(error);
   }

@@ -3,23 +3,53 @@ import autoTable from 'jspdf-autotable';
 import tceEmblemUrl from '../assets/tce-emblem.png';
 import { formatDateShort, formatDateTime } from './dateUtils';
 
+export function formatRegisterNumber(registerNumber) {
+  const trimmed = typeof registerNumber === 'string' ? registerNumber.trim() : '';
+  return trimmed || 'Not Provided';
+}
+
+export function resolveResultRegisterNumber(result, directory = null) {
+  if (!result) return result;
+  const byAttempt = result.backendAttemptId && directory?.byAttemptId?.[result.backendAttemptId];
+  const byId = result.studentId && directory?.byStudentId?.[result.studentId];
+  const byEmail = result.email && directory?.byEmail?.[String(result.email).toLowerCase()];
+  const matched = byAttempt || byId || byEmail;
+  return {
+    ...result,
+    registerNumber: formatRegisterNumber(
+      matched ? matched.registerNumber : result.registerNumber
+    ),
+  };
+}
+
 function loadImageAsDataURL(src) {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const timer = setTimeout(() => finish(null), 800);
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
+      clearTimeout(timer);
       try {
         const canvas = document.createElement('canvas');
         canvas.width = img.naturalWidth || 150;
         canvas.height = img.naturalHeight || 132;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0);
-        resolve(canvas.toDataURL('image/png'));
+        finish(canvas.toDataURL('image/png'));
       } catch {
-        resolve(null);
+        finish(null);
       }
     };
-    img.onerror = () => resolve(null);
+    img.onerror = () => {
+      clearTimeout(timer);
+      finish(null);
+    };
     img.src = src;
   });
 }
@@ -78,17 +108,19 @@ export async function generateResultPDF(result) {
   doc.setTextColor(0, 32, 96);
   doc.text('CANDIDATE DETAILS', margin + 4, y + 7);
 
+  const displayRegNo = formatRegisterNumber(result.registerNumber);
+
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(31, 36, 45);
   doc.text(`Student Name: ${result.studentName}`, margin + 4, y + 14);
-  doc.text(`Register Number: ${result.registerNumber}`, margin + 105, y + 14);
+  doc.text(`Register Number: ${displayRegNo}`, margin + 105, y + 14);
   doc.text(`Result Ref ID: ${result.id}`, margin + 4, y + 21);
   doc.text(
     `Attempt #: ${result.attemptNumber || 1}   |   Attempt Status: ${result.attemptStatus || 'SUBMITTED'}`,
     margin + 105,
     y + 21
   );
-  doc.text(`Institutional Email: ${result.email}`, margin + 4, y + 28);
+  doc.text(`Email: ${result.email}`, margin + 4, y + 28);
 
   y += 42;
   doc.setFillColor(255, 255, 255);
@@ -112,14 +144,33 @@ export async function generateResultPDF(result) {
     head: [['Evaluation Metric', 'Recorded Value']],
     body: [
       ['Total Questions', String(result.totalQuestions)],
-      ['Correct Answers', String(result.correctAnswers)],
-      ['Wrong Answers', String(result.wrongAnswers)],
-      ['Unanswered Questions', String(result.unansweredQuestions)],
-      ['Obtained Marks', `${result.obtainedMarks} / ${result.maxMarks}`],
-      ['Percentage', `${Number(result.percentage).toFixed(2)}%`],
+      ['Correct Answers', result.correctAnswers ?? '—'],
+      ['Wrong Answers', result.wrongAnswers ?? '—'],
+      ['Unanswered Questions', String(result.unansweredQuestions ?? '—')],
+      [
+        'Obtained Marks',
+        result.obtainedMarks !== null && result.obtainedMarks !== undefined
+          ? `${result.obtainedMarks} / ${result.maxMarks}`
+          : '—',
+      ],
+      [
+        'Percentage',
+        result.percentage !== null && result.percentage !== undefined
+          ? `${Number(result.percentage).toFixed(2)}%`
+          : '—',
+      ],
       ['Tab Switches Detected', String(result.tabSwitchCount || 0)],
       ['Attempt Status', result.attemptStatus || 'SUBMITTED'],
-      ['Result', result.attemptStatus === 'TERMINATED' ? 'TERMINATED' : result.passed ? 'PASS' : 'FAIL'],
+      [
+        'Result',
+        result.attemptStatus === 'TERMINATED'
+          ? 'TERMINATED'
+          : result.passed === true
+          ? 'PASS'
+          : result.passed === false
+          ? 'FAIL'
+          : 'SUBMITTED',
+      ],
     ],
     headStyles: { fillColor: [0, 32, 96], textColor: 255, fontSize: 9.5 },
     bodyStyles: { fontSize: 9, textColor: [31, 36, 45] },
@@ -164,7 +215,8 @@ export async function generateResultPDF(result) {
     271
   );
 
-  doc.save(`TCE_Result_${result.registerNumber}_${result.examId}.pdf`);
+  const safeReg = formatRegisterNumber(result.registerNumber).replace(/\s+/g, '_');
+  doc.save(`TCE_Result_${safeReg}_${result.examId}.pdf`);
 }
 
 /**
@@ -242,15 +294,25 @@ export async function generateCompleteExamResultsPDF({ exam, examResults }) {
   // Student-wise Table with repeating headers and pagination
   const tableRows = examResults.map((r, idx) => [
     idx + 1,
-    r.registerNumber,
+    formatRegisterNumber(r.registerNumber),
     r.studentName,
     r.email,
-    r.correctAnswers,
-    r.wrongAnswers,
-    r.unansweredQuestions,
-    `${r.obtainedMarks} / ${r.maxMarks}`,
-    `${Number(r.percentage).toFixed(2)}%`,
-    r.attemptStatus === 'TERMINATED' ? 'FAIL' : r.passed ? 'PASS' : 'FAIL',
+    r.correctAnswers ?? '—',
+    r.wrongAnswers ?? '—',
+    r.unansweredQuestions ?? '—',
+    r.obtainedMarks !== null && r.obtainedMarks !== undefined
+      ? `${r.obtainedMarks} / ${r.maxMarks}`
+      : '—',
+    r.percentage !== null && r.percentage !== undefined
+      ? `${Number(r.percentage).toFixed(2)}%`
+      : '—',
+    r.attemptStatus === 'TERMINATED'
+      ? 'FAIL'
+      : r.passed === true
+      ? 'PASS'
+      : r.passed === false
+      ? 'FAIL'
+      : 'SUBMITTED',
     r.attemptStatus || 'SUBMITTED',
   ]);
 

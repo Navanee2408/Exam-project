@@ -7,17 +7,70 @@ import {
   INITIAL_SETTINGS,
   INITIAL_STUDENTS,
 } from '../data/mockData';
+import { USE_MOCK_API } from '../services/apiClient';
+import { adminService } from '../services/adminService';
+import { studentService } from '../services/studentService';
 import {
   evaluateSubmission,
   sanitizeQuestionsForStudent,
   setExamPasswordOnServerMock,
 } from '../services/examService';
 import { socketService } from '../services/socketService';
+import { AuthContext } from './AuthContext';
 import { useToast } from './ToastContext';
 
 const ExamPortalContext = createContext(null);
 
-const STORAGE_PREFIX = 'tce_portal_v3_';
+const STORAGE_PREFIX = 'tce_portal_v6_';
+
+export function clearLegacyPortalStorage() {
+  try {
+    const legacyPrefixes = [
+      'tce_portal_v1_',
+      'tce_portal_v2_',
+      'tce_portal_v3_',
+      'tce_portal_v4_',
+      'tce_portal_v5_',
+    ];
+
+    // Preserve user/college settings when migrating storage version
+    if (!localStorage.getItem(`${STORAGE_PREFIX}settings`)) {
+      const priorSettings =
+        localStorage.getItem('tce_portal_v5_settings') ||
+        localStorage.getItem('tce_portal_v4_settings');
+      if (priorSettings) {
+        try {
+          const parsedSettings = JSON.parse(priorSettings);
+          if (parsedSettings && typeof parsedSettings === 'object') {
+            localStorage.setItem(
+              `${STORAGE_PREFIX}settings`,
+              JSON.stringify({ ...INITIAL_SETTINGS, ...parsedSettings })
+            );
+          }
+        } catch {
+          // ignore malformed prior settings
+        }
+      }
+    }
+
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && legacyPrefixes.some((prefix) => k.startsWith(prefix))) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+
+    if (!USE_MOCK_API) {
+      localStorage.removeItem(`${STORAGE_PREFIX}exams`);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+clearLegacyPortalStorage();
 
 function loadPersisted(key, fallback) {
   try {
@@ -28,34 +81,109 @@ function loadPersisted(key, fallback) {
   }
 }
 
+function buildExamSyncPayload(exam, questionCountOverride = null) {
+  return {
+    externalId: exam.id || exam.externalId,
+    code: exam.code || '',
+    title: exam.title,
+    subject: exam.subject,
+    description: exam.description || '',
+    examDate: exam.examDate || '',
+    startTime: exam.startTime || '',
+    endTime: exam.endTime || '',
+    durationMinutes: Number(exam.durationMinutes || 45),
+    totalMarks: Number(exam.totalMarks || 0),
+    passPercentage: Number(exam.passPercentage || 50),
+    maxTabSwitches: Number(exam.maxTabSwitches || 5),
+    negativeMarkingEnabled: Boolean(exam.negativeMarkingEnabled),
+    negativeMarkValue: Number(exam.negativeMarkValue || 0),
+    questionIds: Array.isArray(exam.questionIds) ? exam.questionIds : [],
+    totalQuestions:
+      questionCountOverride !== null
+        ? questionCountOverride
+        : exam.questionIds?.length ?? exam.totalQuestions ?? 0,
+    status: exam.status || 'Draft',
+    startedAt: exam.startedAt || null,
+    endedAt: exam.endedAt || null,
+  };
+}
+
 export function ExamPortalProvider({ children }) {
   const { addToast } = useToast();
+  const auth = useContext(AuthContext);
+  const isAuthenticated = Boolean(auth?.isAuthenticated);
+  const authRole = auth?.role || null;
+  const authToken = auth?.token || null;
 
-  const [exams, setExams] = useState(() => loadPersisted('exams', INITIAL_EXAMS));
+  const [exams, setExams] = useState(() => {
+    clearLegacyPortalStorage();
+    return USE_MOCK_API ? loadPersisted('exams', INITIAL_EXAMS) : [];
+  });
+  const [examsLoading, setExamsLoading] = useState(false);
+  const [examsSyncError, setExamsSyncError] = useState('');
   const [questions, setQuestions] = useState(() => loadPersisted('questions', INITIAL_QUESTIONS));
   const [students, setStudents] = useState(() => loadPersisted('students', INITIAL_STUDENTS));
   const [attempts, setAttempts] = useState(() => loadPersisted('attempts', INITIAL_ATTEMPTS));
   const [results, setResults] = useState(() => loadPersisted('results', INITIAL_RESULTS));
   const [settings, setSettings] = useState(() => loadPersisted('settings', INITIAL_SETTINGS));
-  const [adminAlerts, setAdminAlerts] = useState(() =>
-    loadPersisted('adminAlerts', [
-      {
-        id: 'ALT-1',
-        title: 'Attempt Auto-Terminated',
-        message: 'Pranav Subramanian (22C042) exceeded 5 tab switches in OS Assessment II.',
-        timestamp: '2026-12-01T10:15:11',
-        read: false,
-      },
-    ])
-  );
+  const [adminAlerts, setAdminAlerts] = useState(() => loadPersisted('adminAlerts', []));
 
-  // Ref mirror so synchronous attempt lookup/creation never fails inside React 18 batched/StrictMode updaters
+  // Ref mirrors so synchronous callbacks read latest state cleanly
   const attemptsRef = useRef(attempts);
   attemptsRef.current = attempts;
+  const examsRef = useRef(exams);
+  examsRef.current = exams;
+
+  const refreshExams = useCallback(async () => {
+    if (USE_MOCK_API) {
+      return examsRef.current;
+    }
+    if (!isAuthenticated || !authToken || !authRole) {
+      setExams([]);
+      setExamsSyncError('');
+      setExamsLoading(false);
+      return [];
+    }
+
+    setExamsLoading(true);
+    setExamsSyncError('');
+    try {
+      const serverExams =
+        authRole === 'ADMIN' ? await adminService.getExams() : await studentService.getExams();
+      const normalized = Array.isArray(serverExams) ? serverExams : [];
+      // Strictly replace frontend exam state with MongoDB response (never merge localStorage)
+      setExams(normalized);
+      return normalized;
+    } catch (err) {
+      const msg =
+        err?.response?.data?.message ||
+        err?.message ||
+        'Unable to load examinations from server.';
+      setExamsSyncError(msg);
+      return null;
+    } finally {
+      setExamsLoading(false);
+    }
+  }, [isAuthenticated, authToken, authRole]);
+
+  useEffect(() => {
+    if (USE_MOCK_API) return;
+    if (!isAuthenticated || !authToken || !authRole) {
+      setExams([]);
+      setExamsSyncError('');
+      setExamsLoading(false);
+      return;
+    }
+    refreshExams();
+  }, [isAuthenticated, authToken, authRole, refreshExams]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(`${STORAGE_PREFIX}exams`, JSON.stringify(exams));
+      if (USE_MOCK_API) {
+        localStorage.setItem(`${STORAGE_PREFIX}exams`, JSON.stringify(exams));
+      } else {
+        localStorage.removeItem(`${STORAGE_PREFIX}exams`);
+      }
       localStorage.setItem(`${STORAGE_PREFIX}questions`, JSON.stringify(questions));
       localStorage.setItem(`${STORAGE_PREFIX}students`, JSON.stringify(students));
       localStorage.setItem(`${STORAGE_PREFIX}attempts`, JSON.stringify(attempts));
@@ -92,6 +220,41 @@ export function ExamPortalProvider({ children }) {
   );
 
   // --- Exam Lifecycle Controls ---
+  const syncExamRecordToBackend = useCallback(
+    (examObj, questionCountOverride = null) => {
+      if (USE_MOCK_API || !examObj?.id || authRole !== 'ADMIN') return Promise.resolve(examObj);
+      return adminService
+        .syncExam(buildExamSyncPayload(examObj, questionCountOverride))
+        .then((serverExam) => {
+          if (serverExam && serverExam.id) {
+            setExams((prev) => {
+              const exists = prev.some((e) => e.id === serverExam.id);
+              return exists
+                ? prev.map((e) => (e.id === serverExam.id ? serverExam : e))
+                : [serverExam, ...prev];
+            });
+          }
+          setExamsSyncError('');
+          return serverExam;
+        })
+        .catch((err) => {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            'Failed to save examination to database.';
+          setExamsSyncError(msg);
+          addToast({
+            title: 'Server Sync Failed',
+            message: msg,
+            type: 'error',
+          });
+          refreshExams();
+          return null;
+        });
+    },
+    [authRole, addToast, refreshExams]
+  );
+
   const createOrUpdateExam = useCallback(
     ({ examId = null, examPayload, examPassword, questionIds, status = 'Draft' }) => {
       const targetId = examId || `EXM-2026-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -100,20 +263,24 @@ export function ExamPortalProvider({ children }) {
       }
 
       if (examId) {
-        let updatedObj = null;
-        setExams((prev) =>
-          prev.map((ex) => {
-            if (ex.id !== examId) return ex;
-            updatedObj = {
-              ...ex,
+        const existing = examsRef.current.find((ex) => ex.id === examId);
+        const finalObj = existing
+          ? {
+              ...existing,
               ...examPayload,
-              questionIds: questionIds ?? ex.questionIds,
+              questionIds: questionIds ?? existing.questionIds,
               status,
-            };
-            return updatedObj;
-          })
-        );
-        return updatedObj || { id: targetId, ...examPayload, status };
+            }
+          : { id: targetId, ...examPayload, questionIds: questionIds || [], status };
+
+        setExams((prev) => {
+          const exists = prev.some((ex) => ex.id === examId);
+          return exists
+            ? prev.map((ex) => (ex.id === examId ? finalObj : ex))
+            : [finalObj, ...prev];
+        });
+        syncExamRecordToBackend(finalObj, (finalObj.questionIds || []).length);
+        return finalObj;
       }
 
       const newExam = {
@@ -123,49 +290,91 @@ export function ExamPortalProvider({ children }) {
         status,
         startedAt: null,
         endedAt: null,
-        createdBy: 'Controller of Examinations (Prototype)',
+        createdBy: 'Controller of Examinations',
         createdAt: new Date().toISOString(),
       };
       setExams((prev) => [newExam, ...prev]);
+      syncExamRecordToBackend(newExam, (questionIds || []).length);
       return newExam;
     },
-    []
+    [syncExamRecordToBackend]
   );
 
-  const publishExam = useCallback((examId) => {
-    setExams((prev) =>
-      prev.map((ex) => (ex.id === examId ? { ...ex, status: 'Published' } : ex))
-    );
-  }, []);
+  const publishExam = useCallback(
+    (examId) => {
+      const target = examsRef.current.find((ex) => ex.id === examId);
+      if (!target) return;
+      const updated = { ...target, status: 'Published' };
+      setExams((prev) => prev.map((ex) => (ex.id === examId ? updated : ex)));
+      syncExamRecordToBackend(updated);
+    },
+    [syncExamRecordToBackend]
+  );
 
-  const startExam = useCallback((examId) => {
-    const nowIso = new Date().toISOString();
-    setExams((prev) =>
-      prev.map((ex) =>
-        ex.id === examId ? { ...ex, status: 'Live', startedAt: nowIso, endedAt: null } : ex
-      )
-    );
-    socketService.emit('exam:started', { examId, startedAt: nowIso });
-  }, []);
+  const startExam = useCallback(
+    (examId) => {
+      const nowIso = new Date().toISOString();
+      const target = examsRef.current.find((ex) => ex.id === examId);
+      if (!target) return;
+      const updated = { ...target, status: 'Live', startedAt: nowIso, endedAt: null };
+      setExams((prev) => prev.map((ex) => (ex.id === examId ? updated : ex)));
+      syncExamRecordToBackend(updated);
+      socketService.emit('exam:started', { examId, startedAt: nowIso });
+    },
+    [syncExamRecordToBackend]
+  );
 
-  const endExam = useCallback((examId) => {
-    const nowIso = new Date().toISOString();
-    setExams((prev) =>
-      prev.map((ex) => (ex.id === examId ? { ...ex, status: 'Completed', endedAt: nowIso } : ex))
-    );
-    socketService.emit('exam:ended', { examId, endedAt: nowIso });
-  }, []);
+  const endExam = useCallback(
+    (examId) => {
+      const nowIso = new Date().toISOString();
+      const target = examsRef.current.find((ex) => ex.id === examId);
+      if (!target) return;
+      const updated = { ...target, status: 'Completed', endedAt: nowIso };
+      setExams((prev) => prev.map((ex) => (ex.id === examId ? updated : ex)));
+      syncExamRecordToBackend(updated);
+      socketService.emit('exam:ended', { examId, endedAt: nowIso });
+    },
+    [syncExamRecordToBackend]
+  );
 
-  const cancelExam = useCallback((examId) => {
-    const nowIso = new Date().toISOString();
-    setExams((prev) =>
-      prev.map((ex) => (ex.id === examId ? { ...ex, status: 'Cancelled', endedAt: nowIso } : ex))
-    );
-  }, []);
+  const cancelExam = useCallback(
+    (examId) => {
+      const nowIso = new Date().toISOString();
+      const target = examsRef.current.find((ex) => ex.id === examId);
+      if (!target) return;
+      const updated = { ...target, status: 'Cancelled', endedAt: nowIso };
+      setExams((prev) => prev.map((ex) => (ex.id === examId ? updated : ex)));
+      syncExamRecordToBackend(updated);
+    },
+    [syncExamRecordToBackend]
+  );
 
-  const deleteExam = useCallback((examId) => {
-    setExams((prev) => prev.filter((e) => e.id !== examId));
-  }, []);
+  const deleteExam = useCallback(
+    (examId) => {
+      setExams((prev) => prev.filter((e) => e.id !== examId));
+      if (!USE_MOCK_API && authRole === 'ADMIN') {
+        adminService
+          .deleteExam(examId)
+          .then(() => {
+            setExamsSyncError('');
+          })
+          .catch((err) => {
+            const msg =
+              err?.response?.data?.message ||
+              err?.message ||
+              'Failed to delete examination from database.';
+            setExamsSyncError(msg);
+            addToast({
+              title: 'Delete Failed',
+              message: msg,
+              type: 'error',
+            });
+            refreshExams();
+          });
+      }
+    },
+    [authRole, addToast, refreshExams]
+  );
 
   // --- Question Bank CRUD ---
   const addQuestion = useCallback((qPayload) => {
@@ -417,10 +626,26 @@ export function ExamPortalProvider({ children }) {
     [deriveAttemptStatus]
   );
 
+  const computeAttemptEvaluation = useCallback(
+    ({ exam, answers, isTermination = false, terminationReason = null }) => {
+      const examQuestions = getExamQuestionsOrdered(exam.id);
+      const attemptStatus = isTermination ? 'TERMINATED' : 'SUBMITTED';
+      return evaluateSubmission({
+        exam,
+        examQuestions,
+        answers,
+        attemptStatus,
+        terminationReason,
+      });
+    },
+    [getExamQuestionsOrdered]
+  );
+
   // Idempotent attempt finalization (normal SUBMITTED or 6th-switch TERMINATED)
   const finalizeAttempt = useCallback(
     ({
       attemptId,
+      backendAttemptId = null,
       student,
       exam,
       answers,
@@ -474,13 +699,15 @@ export function ExamPortalProvider({ children }) {
         })
       );
 
+      const displayRegNo = (student.registerNumber || '').trim() || 'Not Provided';
       const newResult = {
         id: `RES-2026-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 89)}`,
         attemptId,
+        backendAttemptId: backendAttemptId || null,
         attemptNumber: resolvedAttemptNumber,
         studentId: student.id,
         studentName: student.name,
-        registerNumber: student.registerNumber,
+        registerNumber: displayRegNo,
         email: student.email,
         examId: exam.id,
         examTitle: exam.title,
@@ -502,8 +729,8 @@ export function ExamPortalProvider({ children }) {
           id: `ALT-${Date.now()}`,
           title: isTermination ? 'Attempt Auto-Terminated' : 'Examination Submitted',
           message: isTermination
-            ? `${student.name} (${student.registerNumber}) terminated: ${terminationReason}`
-            : `${student.name} (${student.registerNumber}) submitted ${exam.title}.`,
+            ? `${student.name} (${displayRegNo}) terminated: ${terminationReason}`
+            : `${student.name} (${displayRegNo}) submitted ${exam.title}.`,
           timestamp: nowIso,
           read: false,
         },
@@ -602,7 +829,11 @@ export function ExamPortalProvider({ children }) {
   }, []);
 
   const resetPrototypeData = useCallback(() => {
-    setExams(INITIAL_EXAMS);
+    if (USE_MOCK_API) {
+      setExams(INITIAL_EXAMS);
+    } else {
+      refreshExams();
+    }
     setQuestions(INITIAL_QUESTIONS);
     setStudents(INITIAL_STUDENTS);
     setAttempts(INITIAL_ATTEMPTS);
@@ -610,15 +841,20 @@ export function ExamPortalProvider({ children }) {
     setSettings(INITIAL_SETTINGS);
     addToast({
       title: 'Prototype Data Reset',
-      message: 'Sample TCE dataset restored.',
+      message: USE_MOCK_API
+        ? 'Sample TCE dataset restored.'
+        : 'Local workspace reset; examinations reconciled with server.',
       type: 'info',
     });
-  }, [addToast]);
+  }, [addToast, refreshExams]);
 
   return (
     <ExamPortalContext.Provider
       value={{
         exams,
+        examsLoading,
+        examsSyncError,
+        refreshExams,
         questions,
         students,
         attempts,
@@ -640,6 +876,7 @@ export function ExamPortalProvider({ children }) {
         beginOrResumeAttempt,
         saveAttemptAnswers,
         recordMonitoringEvent,
+        computeAttemptEvaluation,
         finalizeAttempt,
         approveReattempt,
         rejectReattempt,

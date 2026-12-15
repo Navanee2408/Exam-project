@@ -81,8 +81,8 @@ export default function QuestionEditor({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-      <div className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-2.5 sm:p-4">
+      <div className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-2xl w-full max-h-[92dvh] flex flex-col overflow-hidden">
         <div className="px-5 py-3.5 bg-tce-surface border-b border-tce-border flex items-center justify-between">
           <h3 className="text-sm font-heading font-bold text-tce-charcoal">
             {initialQuestion ? 'Edit MCQ Question' : 'Add New MCQ Question'}

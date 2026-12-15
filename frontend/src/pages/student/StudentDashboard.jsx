@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import {
   AlertCircle,
   Award,
@@ -7,6 +7,7 @@ import {
   Loader2,
   Lock,
   Mail,
+  UserCheck,
   X,
 } from 'lucide-react';
 import ExamCard from '../../components/ExamCard';
@@ -14,27 +15,73 @@ import StatusBadge from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useExamPortal } from '../../context/ExamPortalContext';
 import { examService } from '../../services/examService';
+import { studentService } from '../../services/studentService';
 import { formatDateTime } from '../../utils/dateUtils';
+import { mergeResultsWithBackend } from '../../utils/resultMerge';
 
 export default function StudentDashboard() {
   const { user } = useAuth();
   const { exams, results, getStudentAttemptsForExam } = useExamPortal();
   const navigate = useNavigate();
 
+  const [backendResults, setBackendResults] = useState([]);
   const [passwordModalExam, setPasswordModalExam] = useState(null);
   const [examPasswordInput, setExamPasswordInput] = useState('');
   const [pwError, setPwError] = useState('');
   const [verifyingPw, setVerifyingPw] = useState(false);
+
+  // Sync any local results lacking backend evaluation scores (safe idempotent backfill) & load DB results
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    const ownLocal = results.filter(
+      (r) => r.studentId === user.id || r.email === user.email
+    );
+    Promise.all(
+      ownLocal.map((r) =>
+        studentService
+          .syncResult({
+            backendAttemptId: r.backendAttemptId || null,
+            examId: r.examId,
+            resultRefId: r.id,
+            correctAnswers: Number(r.correctAnswers ?? 0),
+            wrongAnswers: Number(r.wrongAnswers ?? 0),
+            unansweredQuestions: Number(r.unansweredQuestions ?? 0),
+            obtainedMarks: Number(r.obtainedMarks ?? 0),
+            maxMarks: Number(r.maxMarks ?? 0),
+            percentage: Number(r.percentage ?? 0),
+            passed: Boolean(r.passed),
+            attemptStatus: r.attemptStatus || 'SUBMITTED',
+          })
+          .catch(() => null)
+      )
+    ).finally(() => {
+      studentService
+        .getResults()
+        .then((rows) => {
+          if (active && Array.isArray(rows)) setBackendResults(rows);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, results]);
 
   // Every published/live/completed exam is visible to ALL authenticated @student.tce.edu.in students
   const visibleExams = useMemo(() => {
     return exams.filter((ex) => ex.status !== 'Draft' && ex.status !== 'Cancelled');
   }, [exams]);
 
-  const studentResults = useMemo(
-    () => results.filter((r) => r.studentId === user?.id || r.email === user?.email),
-    [results, user]
-  );
+  const studentResults = useMemo(() => {
+    const localOwn = results.filter(
+      (r) => r.studentId === user?.id || r.email === user?.email
+    );
+    return mergeResultsWithBackend({
+      backendResults,
+      localResults: localOwn,
+    });
+  }, [backendResults, results, user]);
 
   const availableExams = useMemo(
     () =>
@@ -95,26 +142,37 @@ export default function StudentDashboard() {
   return (
     <div className="space-y-4">
       {/* Compact Student Profile Strip */}
-      <div className="bg-white border border-tce-border rounded-md shadow-card p-4 border-l-4 border-l-tce-maroon flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="bg-white border border-tce-border rounded-md shadow-card p-3.5 sm:p-4 border-l-4 border-l-tce-maroon flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="w-11 h-11 rounded-full bg-tce-blue text-white font-heading font-bold text-sm flex items-center justify-center shrink-0">
             {user?.avatarInitials || user?.name?.slice(0, 2).toUpperCase()}
           </div>
-          <div>
-            <h2 className="text-sm lg:text-base font-heading font-bold text-tce-charcoal">
+          <div className="min-w-0">
+            <h2 className="text-sm lg:text-base font-heading font-bold text-tce-charcoal truncate">
               {user?.name}
             </h2>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-tce-muted mt-0.5">
               <span className="font-mono font-semibold text-tce-maroon">
-                Reg. No: {user?.registerNumber}
+                Reg. No: {user?.registerNumber || 'Not Provided'}
               </span>
-              <span className="inline-flex items-center gap-1">
-                <Mail className="w-3.5 h-3.5 text-tce-blue" />
+              <span className="inline-flex items-center gap-1 break-all sm:break-normal">
+                <Mail className="w-3.5 h-3.5 text-tce-blue shrink-0" />
                 {user?.email}
               </span>
             </div>
           </div>
         </div>
+        <Link
+          to="/student/profile"
+          className={`w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold border transition-colors shrink-0 ${
+            user?.registerNumber
+              ? 'bg-tce-surface border-tce-border text-tce-charcoal hover:bg-gray-100'
+              : 'bg-tce-maroon-tint border-red-200 text-tce-maroon hover:bg-red-100'
+          }`}
+        >
+          <UserCheck className="w-3.5 h-3.5" />
+          <span>{user?.registerNumber ? 'Edit Register No.' : 'Add Register Number'}</span>
+        </Link>
       </div>
 
       {/* Main Content */}
@@ -245,8 +303,8 @@ export default function StudentDashboard() {
 
       {/* Exam Password Verification Modal */}
       {passwordModalExam && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-md w-full overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4">
+          <div className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="px-5 py-3.5 bg-tce-surface border-b border-tce-border flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Lock className="w-4 h-4 text-tce-maroon" />

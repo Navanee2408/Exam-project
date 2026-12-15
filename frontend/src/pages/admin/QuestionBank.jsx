@@ -63,12 +63,12 @@ export default function QuestionBank() {
   return (
     <div className="space-y-4">
       {/* Filter & Summary Bar */}
-      <div className="bg-white border border-tce-border rounded-md shadow-card p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="bg-white border border-tce-border rounded-md shadow-card p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">
           <select
             value={selectedExamId}
             onChange={(e) => setSelectedExamId(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-tce-border rounded bg-white focus:outline-none focus:border-tce-blue max-w-xs"
+            className="px-3 py-1.5 text-xs border border-tce-border rounded bg-white focus:outline-none focus:border-tce-blue w-full sm:max-w-xs"
           >
             <option value="ALL">All Examinations ({questions.length} MCQs)</option>
             {exams.map((ex) => (
@@ -81,7 +81,7 @@ export default function QuestionBank() {
           <select
             value={difficultyFilter}
             onChange={(e) => setDifficultyFilter(e.target.value)}
-            className="px-3 py-1.5 text-xs border border-tce-border rounded bg-white focus:outline-none focus:border-tce-blue"
+            className="px-3 py-1.5 text-xs border border-tce-border rounded bg-white focus:outline-none focus:border-tce-blue w-full sm:w-auto"
           >
             <option value="ALL">All Difficulties</option>
             <option value="Easy">Easy</option>
@@ -89,19 +89,19 @@ export default function QuestionBank() {
             <option value="Hard">Hard</option>
           </select>
 
-          <div className="relative">
+          <div className="relative w-full sm:w-56">
             <Search className="w-3.5 h-3.5 text-tce-muted absolute left-2.5 top-2.5" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search question, subject, topic..."
-              className="pl-8 pr-3 py-1.5 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue w-56"
+              className="pl-8 pr-3 py-1.5 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue w-full"
             />
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="px-3 py-1 rounded bg-tce-surface border border-tce-border text-xs">
             Count: <strong>{filteredQuestions.length}</strong> • Total Marks:{' '}
             <strong className="text-tce-maroon">{totalMarks}</strong>

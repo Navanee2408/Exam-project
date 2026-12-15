@@ -1,70 +1,52 @@
 import apiClient, { USE_MOCK_API } from './apiClient.js';
-import { INITIAL_STUDENTS } from '../data/mockData.js';
-import { validateAdminCredentials, validateStudentGoogleEmail } from '../utils/validation.js';
+import { validateAdminCredentials } from '../utils/validation.js';
 
-export const GOOGLE_CLIENT_ID = import.meta.env?.VITE_GOOGLE_CLIENT_ID || '';
+export const GOOGLE_CLIENT_ID = (import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim();
+
+function extractApiError(error, fallbackMessage) {
+  const serverMessage = error?.response?.data?.message;
+  if (serverMessage && typeof serverMessage === 'string') {
+    return serverMessage;
+  }
+  const validationDetail = error?.response?.data?.details?.[0]?.message;
+  if (validationDetail) {
+    return validationDetail;
+  }
+  if (error?.message) {
+    return error.message;
+  }
+  return fallbackMessage;
+}
 
 /**
- * Authentication service prepared for backend Google OAuth ID token verification
- * and institutional Admin credential verification.
- *
- * SECURITY NOTE:
- * In production, Google OAuth ID tokens (credential JWT from Google Identity Services)
- * MUST be sent to the Node.js backend (`POST /api/auth/google`), verified using Google's
- * public keys (`google-auth-library`), and checked for `hd === 'student.tce.edu.in'`
- * and `email_verified === true` on the server before issuing an HttpOnly session/JWT.
+ * Authentication service integrating backend Google OAuth verification (`POST /api/auth/google`),
+ * single-admin email/password login (`POST /api/auth/admin/login`), and JWT session checks (`GET /api/auth/me`).
  */
 export const authService = {
-  async loginStudentWithGoogle({ email, googleIdToken = null, studentsList = INITIAL_STUDENTS }) {
-    const check = validateStudentGoogleEmail(email);
-    if (!check.valid) {
-      throw new Error(check.message);
+  async loginStudentWithGoogle({ idToken }) {
+    if (!idToken || typeof idToken !== 'string' || idToken.trim().length < 10) {
+      throw new Error('Missing or invalid Google Sign-In credential.');
     }
 
-    if (!USE_MOCK_API) {
+    try {
       const response = await apiClient.post('/auth/google', {
-        idToken: googleIdToken,
-        email: check.email,
+        idToken: idToken.trim(),
       });
-      return response.data;
-    }
-
-    // Prototype simulation delay
-    await new Promise((res) => setTimeout(res, 550));
-
-    const matchedStudent = studentsList.find(
-      (s) => s.email.toLowerCase() === check.email
-    );
-
-    if (matchedStudent && !matchedStudent.active) {
+      const data = response.data;
+      if (!data?.token || !data?.user || data?.role !== 'STUDENT') {
+        throw new Error('Unexpected authentication response from server.');
+      }
+      return {
+        role: data.role,
+        authMethod: data.authMethod || 'GOOGLE_OAUTH',
+        user: data.user,
+        token: data.token,
+      };
+    } catch (error) {
       throw new Error(
-        'Your student examination access has been deactivated by the Examination Cell. Contact the administrator.'
+        extractApiError(error, 'Unable to verify Google account with the examination server.')
       );
     }
-
-    const studentProfile = matchedStudent || {
-      id: `STU-${check.email.split('@')[0].toUpperCase().slice(0, 8)}`,
-      name: check.email
-        .split('@')[0]
-        .split('.')[0]
-        .replace(/^\w/, (c) => c.toUpperCase()),
-      registerNumber: '22C099',
-      email: check.email,
-      department: 'CSE',
-      year: 'III Year',
-      semester: 'Sem 6',
-      group: 'Section A',
-      active: true,
-      avatarInitials: check.email.slice(0, 2).toUpperCase(),
-    };
-
-    return {
-      role: 'STUDENT',
-      authMethod: 'GOOGLE_OAUTH_PROTOTYPE',
-      isPrototypeSession: true,
-      user: studentProfile,
-      token: 'prototype-student-session-token',
-    };
   },
 
   async loginAdmin({ email, password }) {
@@ -73,33 +55,51 @@ export const authService = {
       throw new Error(check.message);
     }
 
-    if (!USE_MOCK_API) {
-      const response = await apiClient.post('/auth/admin/login', { email, password });
-      return response.data;
+    if (USE_MOCK_API) {
+      throw new Error('Admin authentication requires backend API mode (VITE_USE_MOCK_API=false).');
     }
 
-    await new Promise((res) => setTimeout(res, 550));
-
-    const normalized = email.trim().toLowerCase();
-    const validDemoAdmins = ['admin@tce.edu', 'coe@tce.edu', 'examcell@tce.edu'];
-    if (!validDemoAdmins.includes(normalized) || password !== 'TceAdmin@2026') {
-      throw new Error(
-        'Invalid administrator credentials. Use prototype admin credentials shown on the login panel.'
-      );
+    try {
+      const response = await apiClient.post('/auth/admin/login', {
+        email: email.trim().toLowerCase(),
+        password,
+      });
+      const data = response.data;
+      if (!data?.token || !data?.user || data?.role !== 'ADMIN') {
+        throw new Error('Unexpected administrator authentication response from server.');
+      }
+      return {
+        role: data.role,
+        authMethod: data.authMethod || 'ADMIN_PASSWORD',
+        user: data.user,
+        token: data.token,
+      };
+    } catch (error) {
+      throw new Error(extractApiError(error, 'Invalid administrator email or password.'));
     }
+  },
 
-    return {
-      role: 'ADMIN',
-      authMethod: 'ADMIN_PASSWORD_PROTOTYPE',
-      isPrototypeSession: true,
-      user: {
-        id: 'ADM-COE-01',
-        name: 'Dr. S. Muthukrishnan (Prototype Admin)',
-        designation: 'Controller of Examinations Cell',
-        email: normalized,
-        department: 'Examination Cell',
-      },
-      token: 'prototype-admin-session-token',
-    };
+  async fetchCurrentSession() {
+    const response = await apiClient.get('/auth/me');
+    return response.data;
+  },
+
+  async logoutSession() {
+    try {
+      await apiClient.post('/auth/logout');
+    } catch {
+      // ignore network error on logout
+    }
+    this.logoutGoogleHint();
+  },
+
+  logoutGoogleHint() {
+    try {
+      if (typeof window !== 'undefined' && window.google?.accounts?.id?.disableAutoSelect) {
+        window.google.accounts.id.disableAutoSelect();
+      }
+    } catch {
+      // ignore GIS cleanup errors
+    }
   },
 };

@@ -63,16 +63,16 @@ export default function ExamCard({
 
         <p className="text-xs text-tce-muted font-medium">{exam.subject}</p>
 
-        <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] text-tce-charcoal">
-          <div className="flex items-center gap-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 sm:gap-2 pt-1 text-[11px] text-tce-charcoal">
+          <div className="flex items-center gap-1.5">
             <Calendar className="w-3.5 h-3.5 text-tce-blue shrink-0" />
             <span>{formatDateShort(exam.examDate)}</span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-tce-blue shrink-0" />
             <span>{exam.durationMinutes} min</span>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <Award className="w-3.5 h-3.5 text-tce-maroon shrink-0" />
             <span>{exam.totalMarks} Marks</span>
           </div>
@@ -85,7 +85,7 @@ export default function ExamCard({
         )}
       </div>
 
-      <div className="pt-2.5 border-t border-tce-border flex items-center justify-between gap-2">
+      <div className="pt-2.5 border-t border-tce-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <span className="text-[11px] text-tce-muted">
           Pass: {exam.passPercentage}% • Max Switches: {exam.maxTabSwitches || 5}
         </span>
@@ -94,7 +94,7 @@ export default function ExamCard({
           <button
             type="button"
             onClick={() => onEnterExam?.(exam)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white transition-colors"
+            className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white transition-colors"
           >
             <Lock className="w-3.5 h-3.5" />
             Enter Exam

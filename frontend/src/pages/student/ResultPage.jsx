@@ -1,27 +1,84 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Award } from 'lucide-react';
 import ResultPDF from '../../components/ResultPDF';
 import StatusBadge from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useExamPortal } from '../../context/ExamPortalContext';
+import { studentService } from '../../services/studentService';
 import { formatDateTime } from '../../utils/dateUtils';
+import { formatRegisterNumber } from '../../utils/pdfGenerator';
+import { mergeResultsWithBackend } from '../../utils/resultMerge';
 
 export default function ResultPage() {
   const { resultId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
   const { results } = useExamPortal();
+  const [backendResults, setBackendResults] = useState([]);
 
-  const studentResults = useMemo(
-    () => results.filter((r) => r.studentId === user?.id || r.email === user?.email),
-    [results, user]
-  );
+  useEffect(() => {
+    if (!user) return undefined;
+    let active = true;
+    const ownLocal = results.filter(
+      (r) => r.studentId === user.id || r.email === user.email
+    );
+    Promise.all(
+      ownLocal.map((r) =>
+        studentService
+          .syncResult({
+            backendAttemptId: r.backendAttemptId || null,
+            examId: r.examId,
+            resultRefId: r.id,
+            correctAnswers: Number(r.correctAnswers ?? 0),
+            wrongAnswers: Number(r.wrongAnswers ?? 0),
+            unansweredQuestions: Number(r.unansweredQuestions ?? 0),
+            obtainedMarks: Number(r.obtainedMarks ?? 0),
+            maxMarks: Number(r.maxMarks ?? 0),
+            percentage: Number(r.percentage ?? 0),
+            passed: Boolean(r.passed),
+            attemptStatus: r.attemptStatus || 'SUBMITTED',
+          })
+          .catch(() => null)
+      )
+    ).finally(() => {
+      studentService
+        .getResults()
+        .then((rows) => {
+          if (active && Array.isArray(rows)) setBackendResults(rows);
+        })
+        .catch(() => {});
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, results]);
+
+  const studentResults = useMemo(() => {
+    const localOwn = results.filter(
+      (r) => r.studentId === user?.id || r.email === user?.email
+    );
+    return mergeResultsWithBackend({
+      backendResults,
+      localResults: localOwn,
+    });
+  }, [backendResults, results, user]);
 
   const activeResult = useMemo(() => {
-    if (resultId) return results.find((r) => r.id === resultId);
-    return studentResults[0] || null;
-  }, [resultId, results, studentResults]);
+    const found = resultId
+      ? studentResults.find((r) => r.id === resultId || r.backendAttemptId === resultId) ||
+        results.find((r) => r.id === resultId)
+      : studentResults[0] || null;
+    if (!found) return null;
+    const isOwnResult = found.studentId === user?.id || found.email === user?.email;
+    const currentRegNo = formatRegisterNumber(
+      isOwnResult && user?.registerNumber ? user.registerNumber : found.registerNumber
+    );
+    return {
+      ...found,
+      registerNumber: currentRegNo,
+    };
+  }, [resultId, results, studentResults, user]);
 
   if (!activeResult) {
     return (

@@ -246,7 +246,7 @@ export default function CreateExam() {
           </span>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-3.5 sm:p-5 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
             <div className="md:col-span-3">
               <label className="block text-xs font-medium text-tce-charcoal mb-1">
@@ -306,7 +306,7 @@ export default function CreateExam() {
           </div>
 
           {/* Timing, Security Password & Marking */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5 pt-3 border-t border-tce-border">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5 pt-3 border-t border-tce-border">
             <div>
               <label className="block text-xs font-medium text-tce-charcoal mb-1">Exam Date *</label>
               <input
@@ -418,7 +418,7 @@ export default function CreateExam() {
               </div>
             </div>
 
-            <div className="col-span-2">
+            <div className="col-span-1 sm:col-span-2">
               <label className="block text-xs font-medium text-tce-charcoal mb-1">
                 Exam Password * (Required for student entry)
               </label>
@@ -453,11 +453,11 @@ export default function CreateExam() {
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setBankPickerOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold border border-tce-blue text-tce-blue bg-white hover:bg-tce-blue-tint"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold border border-tce-blue text-tce-blue bg-white hover:bg-tce-blue-tint"
             >
               <Library className="w-3.5 h-3.5" />
               Attach from Bank
@@ -468,7 +468,7 @@ export default function CreateExam() {
                 setEditingQuestion(null);
                 setEditorOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-blue hover:bg-tce-blue-dark text-white"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-blue hover:bg-tce-blue-dark text-white"
             >
               <Plus className="w-3.5 h-3.5" />
               Create New Question
@@ -496,7 +496,7 @@ export default function CreateExam() {
               {attachedQuestions.map((q, idx) => (
                 <div
                   key={q.id}
-                  className="p-3 flex items-start justify-between gap-3 hover:bg-tce-surface/50"
+                  className="p-3 flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 sm:gap-3 hover:bg-tce-surface/50"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 text-[11px] text-tce-muted">
@@ -562,13 +562,13 @@ export default function CreateExam() {
         </div>
 
         {/* Exam Controls: SAVE AS DRAFT / PUBLISH EXAM / START EXAM / END EXAM */}
-        <div className="px-5 py-3.5 bg-tce-surface border-t border-tce-border flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
+        <div className="px-4 sm:px-5 py-3.5 bg-tce-surface border-t border-tce-border flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {existingExam?.status === 'Published' && (
               <button
                 type="button"
                 onClick={() => setConfirmLifecycle('start')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-green hover:bg-emerald-800 text-white"
+                className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-green hover:bg-emerald-800 text-white"
               >
                 <Play className="w-3.5 h-3.5" />
                 START EXAM
@@ -578,7 +578,7 @@ export default function CreateExam() {
               <button
                 type="button"
                 onClick={() => setConfirmLifecycle('end')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
+                className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
               >
                 <Square className="w-3.5 h-3.5" />
                 END EXAM
@@ -586,11 +586,11 @@ export default function CreateExam() {
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
             <button
               type="button"
               onClick={() => handlePersistExam('Draft')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold border border-tce-border bg-white hover:bg-gray-50 text-tce-charcoal"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded text-xs font-semibold border border-tce-border bg-white hover:bg-gray-50 text-tce-charcoal"
             >
               <Save className="w-3.5 h-3.5 text-tce-blue" />
               SAVE AS DRAFT
@@ -598,7 +598,7 @@ export default function CreateExam() {
             <button
               type="button"
               onClick={() => handlePersistExam('Published')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               PUBLISH EXAM

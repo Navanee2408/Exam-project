@@ -6,15 +6,20 @@ import apiClient, { USE_MOCK_API } from './apiClient.js';
  * or exposed to student browsers. In production, password verification happens
  * strictly on the Node.js backend (`POST /api/student/exams/:examId/verify-password`).
  */
-const PASSWORD_VAULT_KEY = 'tce_proto_exam_pw_vault_v1';
+const PASSWORD_VAULT_KEY = 'tce_proto_exam_pw_vault_v3';
 
-const DEFAULT_PASSWORDS = {
-  'EXM-2026-CS601': 'TCE@OS2026',
-  'EXM-2026-CS602': 'TCE@DBMS26',
-  'EXM-2026-EC603': 'TCE@EC2026',
-  'EXM-2026-CS504': 'TCE@CN2026',
-  'EXM-2026-CS402': 'TCE@DAA2026',
-};
+const DEFAULT_PASSWORDS = {};
+
+function clearLegacyPasswordVault() {
+  try {
+    localStorage.removeItem('tce_proto_exam_pw_vault_v1');
+    localStorage.removeItem('tce_proto_exam_pw_vault_v2');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+clearLegacyPasswordVault();
 
 function getVault() {
   try {
@@ -107,10 +112,16 @@ export function evaluateSubmission({
 export const examService = {
   async verifyExamPassword({ examId, password }) {
     if (!USE_MOCK_API) {
-      const { data } = await apiClient.post(`/student/exams/${examId}/verify-password`, {
-        password,
-      });
-      return data;
+      try {
+        const { data } = await apiClient.post(`/student/exams/${examId}/verify-password`, {
+          password,
+        });
+        return data;
+      } catch (err) {
+        if (err?.response?.status !== 404) {
+          throw err;
+        }
+      }
     }
 
     await new Promise((res) => setTimeout(res, 300));
@@ -121,21 +132,75 @@ export const examService = {
     return { verified: true };
   },
 
+  async startStudentAttempt({ examId, examSnapshot }) {
+    if (USE_MOCK_API) return null;
+    try {
+      const { data } = await apiClient.post('/student/attempts/start', {
+        examId,
+        examSnapshot,
+      });
+      return data?.attempt || null;
+    } catch {
+      return null;
+    }
+  },
+
+  async recordStudentAttemptEvent(backendAttemptId, payload) {
+    if (USE_MOCK_API || !backendAttemptId) return null;
+    try {
+      const { data } = await apiClient.post(`/student/attempts/${backendAttemptId}/event`, payload);
+      return data?.attempt || null;
+    } catch {
+      return null;
+    }
+  },
+
   async saveAnswersDraft(examId, attemptId, answers) {
     if (!USE_MOCK_API) {
-      const { data } = await apiClient.put(`/student/attempts/${attemptId}/answers`, {
-        examId,
-        answers,
-      });
-      return data;
+      try {
+        const { data } = await apiClient.put(`/student/attempts/${attemptId}/answers`, {
+          examId,
+          answers,
+        });
+        return data;
+      } catch (err) {
+        if (err?.response?.status !== 404) throw err;
+      }
     }
     return { saved: true };
   },
 
   async submitExamAttempt(examId, payload) {
     if (!USE_MOCK_API) {
-      const { data } = await apiClient.post(`/student/exams/${examId}/submit`, payload);
-      return data;
+      if (payload?.backendAttemptId) {
+        const { data } = await apiClient.post(
+          `/student/attempts/${payload.backendAttemptId}/submit`,
+          {
+            answeredQuestionCount: payload.answeredQuestionCount ?? 0,
+            totalQuestionCount: payload.totalQuestionCount ?? 0,
+            resultRefId: payload.resultRefId,
+            correctAnswers: payload.correctAnswers,
+            wrongAnswers: payload.wrongAnswers,
+            unansweredQuestions: payload.unansweredQuestions,
+            obtainedMarks: payload.obtainedMarks,
+            maxMarks: payload.maxMarks,
+            percentage: payload.percentage,
+            passed: payload.passed,
+            attemptStatus: payload.attemptStatus,
+            isTermination: Boolean(payload.isTermination),
+            terminationReason: payload.terminationReason || null,
+            tabSwitchCount: payload.tabSwitchCount,
+            fullscreenExitCount: payload.fullscreenExitCount,
+          }
+        );
+        return data;
+      }
+      try {
+        const { data } = await apiClient.post(`/student/exams/${examId}/submit`, payload);
+        return data;
+      } catch (err) {
+        if (err?.response?.status !== 404) throw err;
+      }
     }
     return null;
   },

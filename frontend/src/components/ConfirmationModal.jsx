@@ -20,9 +20,9 @@ export default function ConfirmationModal({
       : 'bg-tce-maroon hover:bg-tce-maroon-dark text-white';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 no-print">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-4 no-print">
       <div
-        className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-md w-full overflow-hidden"
+        className="bg-white border border-tce-border rounded-lg shadow-elevated max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden"
         role="dialog"
         aria-modal="true"
       >
@@ -50,18 +50,18 @@ export default function ConfirmationModal({
           )}
         </div>
 
-        <div className="px-5 py-3 bg-tce-surface border-t border-tce-border flex items-center justify-end gap-2.5">
+        <div className="px-4 sm:px-5 py-3 bg-tce-surface border-t border-tce-border flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2">
           <button
             type="button"
             onClick={onCancel}
-            className="px-3.5 py-1.5 text-xs font-medium text-tce-charcoal bg-white border border-tce-border rounded hover:bg-gray-50"
+            className="w-full sm:w-auto min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-tce-charcoal bg-white border border-tce-border rounded hover:bg-gray-50"
           >
             {cancelLabel}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className={`px-4 py-1.5 text-xs font-medium rounded transition-colors ${confirmBtnClass}`}
+            className={`w-full sm:w-auto min-h-[38px] px-4 py-1.5 text-xs font-medium rounded transition-colors ${confirmBtnClass}`}
           >
             {confirmLabel}
           </button>

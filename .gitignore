@@ -1,0 +1,57 @@
+# Dependencies
+node_modules/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Private keys, certificates & credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*credentials*.json
+serviceAccountKey.json
+client_secret*.json
+secrets/
+
+# Build outputs & cache
+dist/
+frontend/dist/
+backend/dist/
+build/
+coverage/
+.vite/
+.cache/
+.eslintcache
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local database backups & dumps
+backups/
+dump/
+*.bak
+*backup*.json
+
+# Temporary & OS/editor files
+tmp-*
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

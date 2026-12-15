@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  AlertTriangle,
   Award,
   CheckCircle2,
   Download,
@@ -9,8 +10,10 @@ import {
   Eye,
   FilePlus2,
   Play,
+  RefreshCw,
   Search,
   Square,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -18,21 +21,29 @@ import StatusBadge from '../../components/StatusBadge';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import { useExamPortal } from '../../context/ExamPortalContext';
 import { useToast } from '../../context/ToastContext';
+import { adminService } from '../../services/adminService';
 import { formatDateShort, formatTime12h } from '../../utils/dateUtils';
 import { validateExamReadyToPublish } from '../../utils/validation';
-import { generateCompleteExamResultsPDF } from '../../utils/pdfGenerator';
+import {
+  generateCompleteExamResultsPDF,
+} from '../../utils/pdfGenerator';
+import { matchesExamIdentifier, mergeResultsWithBackend } from '../../utils/resultMerge';
 
 const STATUS_TABS = ['All', 'Draft', 'Published', 'Live', 'Completed', 'Cancelled'];
 
 export default function ManageExams() {
   const {
     exams,
+    examsLoading,
+    examsSyncError,
+    refreshExams,
     results,
     getExamQuestionsOrdered,
     publishExam,
     startExam,
     endExam,
     cancelExam,
+    deleteExam,
   } = useExamPortal();
   const { addToast } = useToast();
   const navigate = useNavigate();
@@ -41,6 +52,23 @@ export default function ManageExams() {
   const [search, setSearch] = useState('');
   const [confirmAction, setConfirmAction] = useState(null);
   const [previewExam, setPreviewExam] = useState(null);
+
+  const categoryCounts = useMemo(() => {
+    const counts = {
+      All: exams.length,
+      Draft: 0,
+      Published: 0,
+      Live: 0,
+      Completed: 0,
+      Cancelled: 0,
+    };
+    exams.forEach((ex) => {
+      if (Object.prototype.hasOwnProperty.call(counts, ex.status)) {
+        counts[ex.status] += 1;
+      }
+    });
+    return counts;
+  }, [exams]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -101,13 +129,37 @@ export default function ManageExams() {
         message: `${exam.title} has been cancelled.`,
         type: 'warning',
       });
+    } else if (type === 'delete') {
+      deleteExam(exam.id);
+      addToast({
+        title: 'Examination Deleted',
+        message: `${exam.title} has been deleted.`,
+        type: 'info',
+      });
     }
 
     setConfirmAction(null);
   };
 
   const handleDownloadExamPDF = async (exam) => {
-    const examResults = results.filter((r) => r.examId === exam.id);
+    let dir = null;
+    let backendRes = [];
+    try {
+      const [resPayload, dirPayload] = await Promise.all([
+        adminService.getResults({ examId: exam.id, limit: 200 }),
+        adminService.getStudentRegisterDirectory().catch(() => null),
+      ]);
+      backendRes = resPayload?.results || [];
+      dir = dirPayload;
+    } catch {
+      // keep existing values if unavailable
+    }
+    const merged = mergeResultsWithBackend({
+      backendResults: backendRes,
+      localResults: results,
+      registerDirectory: dir,
+    });
+    const examResults = merged.filter((r) => matchesExamIdentifier(r, exam.id, [exam]));
     if (examResults.length === 0) {
       addToast({
         title: 'No Results Yet',
@@ -126,6 +178,25 @@ export default function ManageExams() {
 
   return (
     <div className="space-y-4">
+      {examsSyncError && (
+        <div
+          role="alert"
+          className="bg-tce-maroon-tint border border-tce-maroon/30 rounded-md px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-tce-maroon"
+        >
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{examsSyncError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => refreshExams()}
+            className="px-2.5 py-1 rounded bg-white border border-tce-maroon/40 text-tce-maroon font-semibold hover:bg-tce-surface shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       <div className="bg-white border border-tce-border rounded-md shadow-card p-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1">
           {STATUS_TABS.map((tab) => (
@@ -139,25 +210,35 @@ export default function ManageExams() {
                   : 'text-tce-charcoal hover:bg-tce-surface'
               }`}
             >
-              {tab === 'All' ? 'All Exams' : `${tab} Exams`}
+              {tab === 'All' ? 'All Exams' : `${tab} Exams`} ({categoryCounts[tab] ?? 0})
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="relative">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full lg:w-auto">
+          <div className="relative w-full sm:w-52">
             <Search className="w-3.5 h-3.5 text-tce-muted absolute left-2.5 top-2.5" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search exam title or subject..."
-              className="pl-8 pr-3 py-1.5 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue w-52"
+              className="pl-8 pr-3 py-1.5 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue w-full"
             />
           </div>
+          <button
+            type="button"
+            onClick={() => refreshExams()}
+            disabled={examsLoading}
+            className="w-full sm:w-auto min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium border border-tce-border bg-white hover:bg-tce-surface text-tce-charcoal disabled:opacity-60"
+            title="Refresh examinations from database"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${examsLoading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
           <Link
             to="/admin/create-exam"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
+            className="w-full sm:w-auto min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
           >
             <FilePlus2 className="w-3.5 h-3.5" />
             Create Exam
@@ -179,16 +260,25 @@ export default function ManageExams() {
               </tr>
             </thead>
             <tbody className="divide-y divide-tce-border">
-              {filtered.length === 0 ? (
+              {examsLoading && filtered.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-tce-muted">
-                    No examinations match the selected filter.
+                    Loading examinations from database...
+                  </td>
+                </tr>
+              ) : filtered.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-tce-muted">
+                    {exams.length === 0
+                      ? 'No examinations found in database. Create an examination to get started.'
+                      : 'No examinations match the selected filter.'}
                   </td>
                 </tr>
               ) : (
                 filtered.map((ex) => {
                   const attached = getExamQuestionsOrdered(ex.id);
                   const sumMarks = attached.reduce((s, q) => s + Number(q.marks || 0), 0);
+                  const displayQuestionCount = attached.length || ex.totalQuestions || 0;
                   return (
                     <tr key={ex.id} className="hover:bg-tce-surface/50">
                       <td className="py-2.5 px-3">
@@ -207,7 +297,7 @@ export default function ManageExams() {
                         </p>
                       </td>
                       <td className="py-2.5 px-3 text-center font-mono whitespace-nowrap">
-                        {attached.length} Qs • {sumMarks}/{ex.totalMarks} M
+                        {displayQuestionCount} Qs • {sumMarks}/{ex.totalMarks} M
                       </td>
                       <td className="py-2.5 px-3">
                         <StatusBadge status={ex.status} showDot={ex.status === 'Live'} />
@@ -295,6 +385,14 @@ export default function ManageExams() {
                           >
                             <Download className="w-3.5 h-3.5" />
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmAction({ type: 'delete', exam: ex })}
+                            className="p-1.5 rounded border border-tce-border hover:bg-tce-maroon-tint text-tce-maroon"
+                            title="Delete Exam"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -368,6 +466,8 @@ export default function ManageExams() {
             ? 'Start Examination (Go LIVE)?'
             : confirmAction?.type === 'end'
             ? 'End Examination?'
+            : confirmAction?.type === 'delete'
+            ? 'Delete Examination?'
             : 'Cancel Examination?'
         }
         message={
@@ -377,6 +477,8 @@ export default function ManageExams() {
             ? `Starting "${confirmAction?.exam?.title}" will make the exam LIVE immediately for all authenticated students.`
             : confirmAction?.type === 'end'
             ? `Ending "${confirmAction?.exam?.title}" will close the exam for all candidates.`
+            : confirmAction?.type === 'delete'
+            ? `Permanently delete "${confirmAction?.exam?.title}" from the database?`
             : `Cancel "${confirmAction?.exam?.title}"?`
         }
         confirmLabel={
@@ -386,6 +488,8 @@ export default function ManageExams() {
             ? 'Start Exam'
             : confirmAction?.type === 'end'
             ? 'End Exam'
+            : confirmAction?.type === 'delete'
+            ? 'Delete Exam'
             : 'Cancel Exam'
         }
         variant={

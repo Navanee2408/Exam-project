@@ -3,20 +3,21 @@ import { Download, Printer } from 'lucide-react';
 import tceEmblem from '../assets/tce-emblem.png';
 import StatusBadge from './StatusBadge';
 import { formatDateTime } from '../utils/dateUtils';
-import { generateResultPDF } from '../utils/pdfGenerator';
+import { formatRegisterNumber, generateResultPDF } from '../utils/pdfGenerator';
 
 export default function ResultPDF({ result }) {
   if (!result) return null;
 
   const isTerminated = result.attemptStatus === 'TERMINATED';
+  const displayRegisterNumber = formatRegisterNumber(result.registerNumber);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-end gap-2.5 no-print">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2.5 no-print">
         <button
           type="button"
           onClick={() => window.print()}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded text-xs font-semibold bg-white border border-tce-border text-tce-charcoal hover:bg-gray-50"
+          className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded text-xs font-semibold bg-white border border-tce-border text-tce-charcoal hover:bg-gray-50"
         >
           <Printer className="w-3.5 h-3.5 text-tce-blue" />
           Print Result
@@ -24,23 +25,23 @@ export default function ResultPDF({ result }) {
         <button
           type="button"
           onClick={() => generateResultPDF(result)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
+          className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
         >
           <Download className="w-3.5 h-3.5" />
           Download Result PDF
         </button>
       </div>
 
-      <div className="print-only-sheet bg-white border-2 border-tce-maroon/80 rounded-md shadow-card max-w-3xl mx-auto p-6 lg:p-8">
-        <div className="border border-tce-blue/40 p-5 space-y-5">
-          <div className="flex items-center gap-4 pb-4 border-b-2 border-tce-maroon">
+      <div className="print-only-sheet bg-white border-2 border-tce-maroon/80 rounded-md shadow-card max-w-3xl mx-auto p-3 sm:p-6 lg:p-8">
+        <div className="border border-tce-blue/40 p-3.5 sm:p-5 space-y-4 sm:space-y-5">
+          <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4 pb-4 border-b-2 border-tce-maroon">
             <img
               src={tceEmblem}
               alt="Thiagarajar College of Engineering Emblem"
-              className="w-16 h-16 object-contain shrink-0"
+              className="w-14 h-14 sm:w-16 sm:h-16 object-contain shrink-0"
             />
             <div className="flex-1 text-center sm:text-left">
-              <h2 className="text-base sm:text-lg font-heading font-extrabold text-tce-maroon tracking-tight">
+              <h2 className="text-sm sm:text-lg font-heading font-extrabold text-tce-maroon tracking-tight">
                 THIAGARAJAR COLLEGE OF ENGINEERING
               </h2>
               <p className="text-xs text-tce-muted">
@@ -63,13 +64,13 @@ export default function ResultPDF({ result }) {
               </p>
               <p>
                 <span className="text-tce-muted">Register Number:</span>{' '}
-                <strong className="font-mono text-tce-charcoal">{result.registerNumber}</strong>
+                <strong className="font-mono text-tce-charcoal">{displayRegisterNumber}</strong>
               </p>
               <p>
                 <span className="text-tce-muted">Result Ref ID:</span>{' '}
                 <strong className="font-mono text-tce-charcoal">{result.id}</strong>
               </p>
-              <p className="truncate">
+              <p className="break-all sm:break-normal">
                 <span className="text-tce-muted">Email:</span>{' '}
                 <span className="text-tce-charcoal">{result.email}</span>
               </p>
@@ -117,29 +118,35 @@ export default function ResultPDF({ result }) {
                 <tr className="bg-tce-surface/50">
                   <td className="py-2 px-3">Correct Answers</td>
                   <td className="py-2 px-3 text-right font-mono font-semibold text-tce-green">
-                    {result.correctAnswers}
+                    {result.correctAnswers ?? '—'}
                   </td>
                 </tr>
                 <tr>
                   <td className="py-2 px-3">Wrong Answers</td>
                   <td className="py-2 px-3 text-right font-mono font-semibold text-tce-maroon">
-                    {result.wrongAnswers}
+                    {result.wrongAnswers ?? '—'}
                   </td>
                 </tr>
                 <tr className="bg-tce-surface/50">
                   <td className="py-2 px-3">Unanswered</td>
-                  <td className="py-2 px-3 text-right font-mono">{result.unansweredQuestions}</td>
+                  <td className="py-2 px-3 text-right font-mono">
+                    {result.unansweredQuestions ?? '—'}
+                  </td>
                 </tr>
                 <tr>
                   <td className="py-2 px-3 font-semibold">Obtained Marks</td>
                   <td className="py-2 px-3 text-right font-mono font-bold">
-                    {result.obtainedMarks} / {result.maxMarks}
+                    {result.obtainedMarks !== null && result.obtainedMarks !== undefined
+                      ? `${result.obtainedMarks} / ${result.maxMarks}`
+                      : '—'}
                   </td>
                 </tr>
                 <tr className="bg-tce-surface/50">
                   <td className="py-2 px-3 font-semibold">Percentage</td>
                   <td className="py-2 px-3 text-right font-mono font-bold text-tce-blue">
-                    {Number(result.percentage).toFixed(2)}%
+                    {result.percentage !== null && result.percentage !== undefined
+                      ? `${Number(result.percentage).toFixed(2)}%`
+                      : '—'}
                   </td>
                 </tr>
               </tbody>
@@ -148,14 +155,18 @@ export default function ResultPDF({ result }) {
 
           <div
             className={`px-4 py-3 rounded border text-center font-heading font-bold text-sm ${
-              isTerminated || !result.passed
+              isTerminated || result.passed === false
                 ? 'bg-tce-maroon-tint border-tce-maroon text-tce-maroon'
                 : 'bg-emerald-50 border-tce-green text-tce-green'
             }`}
           >
             {isTerminated
               ? `ATTEMPT TERMINATED — ${result.terminationReason || 'Session terminated by monitoring policy'}`
-              : `FINAL RESULT: ${result.passed ? 'PASS' : 'FAIL'} (${Number(result.percentage).toFixed(2)}%)`}
+              : result.passed === true
+              ? `FINAL RESULT: PASS (${Number(result.percentage).toFixed(2)}%)`
+              : result.passed === false
+              ? `FINAL RESULT: FAIL (${Number(result.percentage).toFixed(2)}%)`
+              : 'STATUS: SUBMITTED'}
           </div>
 
           <div className="pt-3 border-t border-tce-border flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10px] text-tce-muted">

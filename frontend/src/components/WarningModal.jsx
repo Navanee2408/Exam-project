@@ -7,9 +7,9 @@ export default function WarningModal({ warning, onAcknowledge }) {
   const isFinal = Boolean(warning.isFinal);
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-4">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 p-3 sm:p-4">
       <div
-        className={`bg-white border-2 rounded-lg shadow-elevated max-w-md w-full overflow-hidden ${
+        className={`bg-white border-2 rounded-lg shadow-elevated max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden ${
           isFinal ? 'border-tce-maroon' : 'border-amber-500'
         }`}
         role="alertdialog"
@@ -53,11 +53,11 @@ export default function WarningModal({ warning, onAcknowledge }) {
           </div>
         </div>
 
-        <div className="px-5 py-3 bg-tce-surface border-t border-tce-border flex justify-end">
+        <div className="px-4 sm:px-5 py-3 bg-tce-surface border-t border-tce-border flex justify-end">
           <button
             type="button"
             onClick={onAcknowledge}
-            className="px-4 py-1.5 text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white rounded"
+            className="w-full sm:w-auto min-h-[40px] px-4 py-1.5 text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white rounded"
           >
             Acknowledge &amp; Return to Exam
           </button>

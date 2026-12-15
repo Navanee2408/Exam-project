@@ -26,8 +26,9 @@ export default function MonitoringTable({ sessions, onViewDetails }) {
               <th className="py-2.5 px-2.5">College Email</th>
               <th className="py-2.5 px-2.5">Examination Name</th>
               <th className="py-2.5 px-2.5">Started At</th>
-              <th className="py-2.5 px-2.5">Progress</th>
+              <th className="py-2.5 px-2.5">Answered</th>
               <th className="py-2.5 px-2.5 text-center">Tab Switches</th>
+              <th className="py-2.5 px-2.5">Submitted At</th>
               <th className="py-2.5 px-2.5">Last Activity</th>
               <th className="py-2.5 px-2.5">Current Status</th>
               <th className="py-2.5 px-2.5 text-right">View Details</th>
@@ -36,7 +37,7 @@ export default function MonitoringTable({ sessions, onViewDetails }) {
           <tbody className="divide-y divide-tce-border text-xs">
             {sessions.length === 0 ? (
               <tr>
-                <td colSpan={11} className="py-8 text-center text-tce-muted">
+                <td colSpan={12} className="py-8 text-center text-tce-muted">
                   No students match the selected examination or filters.
                 </td>
               </tr>
@@ -47,11 +48,14 @@ export default function MonitoringTable({ sessions, onViewDetails }) {
                     ? 'Reattempt Approved'
                     : s.status;
                 const badgeStatus = DISPLAY_MAP[rawStatus] || rawStatus;
-                const answeredCount = Object.keys(s.savedAnswers || {}).filter((k) =>
-                  Boolean(s.savedAnswers[k])
-                ).length;
-                const totalQ = s.totalQuestions || 0;
-                const currentQ = s.currentQuestionIndex || 1;
+                const answeredCount =
+                  typeof s.answeredQuestionCount === 'number'
+                    ? s.answeredQuestionCount
+                    : Object.keys(s.savedAnswers || {}).filter((k) => Boolean(s.savedAnswers[k]))
+                        .length;
+                const totalQ = s.totalQuestionCount ?? s.totalQuestions ?? 0;
+                const studentEmail = s.studentEmail || s.email || '';
+                const lastAct = s.lastActivityAt || s.lastActivity;
 
                 return (
                   <tr
@@ -67,10 +71,10 @@ export default function MonitoringTable({ sessions, onViewDetails }) {
                       </span>
                     </td>
                     <td className="py-2.5 px-2.5 font-mono font-medium text-tce-blue whitespace-nowrap">
-                      {s.registerNumber}
+                      {s.registerNumber || '—'}
                     </td>
                     <td className="py-2.5 px-2.5 text-tce-muted max-w-[175px] truncate">
-                      {s.email}
+                      {studentEmail}
                     </td>
                     <td className="py-2.5 px-2.5">
                       <p className="text-tce-charcoal font-medium max-w-[180px] truncate" title={s.examName}>
@@ -78,16 +82,19 @@ export default function MonitoringTable({ sessions, onViewDetails }) {
                       </p>
                     </td>
                     <td className="py-2.5 px-2.5 text-tce-muted whitespace-nowrap">
-                      {formatTime12h(s.startedAt)}
+                      {s.startedAt ? formatTime12h(s.startedAt) : '—'}
                     </td>
                     <td className="py-2.5 px-2.5 font-mono whitespace-nowrap text-tce-charcoal">
-                      Q{currentQ} • {answeredCount}/{totalQ || '?'} ans
+                      {answeredCount} / {totalQ || '?'}
                     </td>
                     <td className="py-2.5 px-2.5 text-center font-mono font-bold text-tce-charcoal">
                       {s.tabSwitchCount}
                     </td>
                     <td className="py-2.5 px-2.5 text-tce-muted whitespace-nowrap">
-                      {formatTime12h(s.lastActivity)}
+                      {s.submittedAt ? formatTime12h(s.submittedAt) : '—'}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-tce-muted whitespace-nowrap">
+                      {lastAct ? formatTime12h(lastAct) : '—'}
                     </td>
                     <td className="py-2.5 px-2.5">
                       <StatusBadge status={badgeStatus} showDot />

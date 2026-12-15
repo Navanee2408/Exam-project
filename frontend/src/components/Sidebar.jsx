@@ -20,7 +20,7 @@ export default function Sidebar({
       )}
 
       <aside
-        className={`fixed lg:static inset-y-0 left-0 z-40 w-60 bg-white border-r border-tce-border flex flex-col shrink-0 transition-transform duration-200 lg:translate-x-0 no-print ${
+        className={`fixed lg:static inset-y-0 left-0 z-40 w-64 max-w-[85vw] lg:w-60 bg-white border-r border-tce-border flex flex-col shrink-0 transition-transform duration-200 lg:translate-x-0 no-print ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -42,7 +42,7 @@ export default function Sidebar({
           <button
             type="button"
             onClick={onCloseMobile}
-            className="lg:hidden text-tce-muted hover:text-tce-charcoal"
+            className="lg:hidden p-1.5 rounded text-tce-muted hover:text-tce-charcoal hover:bg-tce-surface"
             aria-label="Close sidebar"
           >
             <X className="w-4 h-4" />
@@ -60,7 +60,7 @@ export default function Sidebar({
                 end={item.end}
                 onClick={onCloseMobile}
                 className={({ isActive }) =>
-                  `flex items-center justify-between gap-2.5 px-3 py-2 rounded text-xs font-medium transition-colors ${
+                  `flex items-center justify-between gap-2.5 px-3 min-h-[40px] py-2 rounded text-xs font-medium transition-colors ${
                     isActive
                       ? 'bg-tce-maroon text-white shadow-sm'
                       : 'text-tce-charcoal hover:bg-tce-blue-tint hover:text-tce-blue'

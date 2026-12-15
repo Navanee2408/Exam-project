@@ -6,11 +6,13 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  LayoutGrid,
   Loader2,
   Maximize,
   Send,
   ShieldAlert,
   ShieldX,
+  X,
 } from 'lucide-react';
 import tceEmblem from '../../assets/tce-emblem.png';
 import QuestionCard from '../../components/QuestionCard';
@@ -22,6 +24,7 @@ import { useToast } from '../../context/ToastContext';
 import { useCountdownTimer } from '../../hooks/useCountdownTimer';
 import { useExamActivityMonitor } from '../../hooks/useExamActivityMonitor';
 import { examService } from '../../services/examService';
+import { socketService } from '../../services/socketService';
 import { formatDurationSeconds } from '../../utils/dateUtils';
 
 export default function ExamInterface() {
@@ -37,6 +40,7 @@ export default function ExamInterface() {
     beginOrResumeAttempt,
     saveAttemptAnswers,
     recordMonitoringEvent,
+    computeAttemptEvaluation,
     finalizeAttempt,
   } = useExamPortal();
 
@@ -70,7 +74,9 @@ export default function ExamInterface() {
   const [submissionError, setSubmissionError] = useState('');
 
   const [terminatedScreen, setTerminatedScreen] = useState(null);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const submissionLockRef = useRef(false);
+  const backendAttemptIdRef = useRef(null);
   const answersRef = useRef(answers);
   useEffect(() => {
     answersRef.current = answers;
@@ -95,7 +101,23 @@ export default function ExamInterface() {
   useEffect(() => {
     if (!hasEnteredExam || !activeAttemptId || isFinalized || isSubmitting) return;
     saveAttemptAnswers(activeAttemptId, answers, currentIndex);
-  }, [answers, currentIndex, hasEnteredExam, activeAttemptId, isFinalized, isSubmitting, saveAttemptAnswers]);
+    if (backendAttemptIdRef.current) {
+      const answeredCount = Object.keys(answers || {}).filter((k) => Boolean(answers[k])).length;
+      examService.recordStudentAttemptEvent(backendAttemptIdRef.current, {
+        answeredQuestionCount: answeredCount,
+        totalQuestionCount: questions.length,
+      });
+    }
+  }, [
+    answers,
+    currentIndex,
+    hasEnteredExam,
+    activeAttemptId,
+    isFinalized,
+    isSubmitting,
+    questions.length,
+    saveAttemptAnswers,
+  ]);
 
   // Warn on accidental reload
   useEffect(() => {
@@ -119,12 +141,31 @@ export default function ExamInterface() {
       const resolvedAttemptId =
         activeAttemptId ||
         beginOrResumeAttempt(user, exam, questions.length)?.id;
+      const answeredCount = Object.keys(answersRef.current || {}).filter((k) =>
+        Boolean(answersRef.current[k])
+      ).length;
+      const evaluation = computeAttemptEvaluation({
+        exam,
+        answers: answersRef.current,
+        isTermination: false,
+      });
 
-      // Backend API hook (no-op in mock mode, throws on real network failure for safe retry)
+      // Persist submission & evaluation metrics to MongoDB backend attempt record
       await examService.submitExamAttempt(exam.id, {
         attemptId: resolvedAttemptId,
+        backendAttemptId: backendAttemptIdRef.current,
         studentId: user.id,
         answers: answersRef.current,
+        answeredQuestionCount: answeredCount,
+        totalQuestionCount: questions.length,
+        correctAnswers: evaluation.correctAnswers,
+        wrongAnswers: evaluation.wrongAnswers,
+        unansweredQuestions: evaluation.unansweredQuestions,
+        obtainedMarks: evaluation.obtainedMarks,
+        maxMarks: evaluation.maxMarks,
+        percentage: evaluation.percentage,
+        passed: evaluation.passed,
+        attemptStatus: 'SUBMITTED',
       });
 
       setIsFinalized(true);
@@ -140,6 +181,7 @@ export default function ExamInterface() {
       sessionStorage.removeItem(`tce_verified_exam_${user.id}_${exam.id}`);
       const createdResult = finalizeAttempt({
         attemptId: resolvedAttemptId,
+        backendAttemptId: backendAttemptIdRef.current,
         student: user,
         exam,
         answers: answersRef.current,
@@ -186,6 +228,7 @@ export default function ExamInterface() {
       sessionStorage.removeItem(`tce_verified_exam_${user.id}_${exam.id}`);
       const createdResult = finalizeAttempt({
         attemptId: resolvedAttemptId,
+        backendAttemptId: backendAttemptIdRef.current,
         student: user,
         exam,
         answers: answersRef.current,
@@ -194,6 +237,33 @@ export default function ExamInterface() {
         tabSwitchCount,
         fullscreenExitCount,
       });
+
+      if (backendAttemptIdRef.current) {
+        const answeredCount = Object.keys(answersRef.current || {}).filter((k) =>
+          Boolean(answersRef.current[k])
+        ).length;
+        examService
+          .submitExamAttempt(exam.id, {
+            attemptId: resolvedAttemptId,
+            backendAttemptId: backendAttemptIdRef.current,
+            answeredQuestionCount: answeredCount,
+            totalQuestionCount: questions.length,
+            resultRefId: createdResult.id,
+            correctAnswers: createdResult.correctAnswers,
+            wrongAnswers: createdResult.wrongAnswers,
+            unansweredQuestions: createdResult.unansweredQuestions,
+            obtainedMarks: createdResult.obtainedMarks,
+            maxMarks: createdResult.maxMarks,
+            percentage: createdResult.percentage,
+            passed: createdResult.passed,
+            attemptStatus: 'TERMINATED',
+            isTermination: true,
+            terminationReason: reason,
+            tabSwitchCount,
+            fullscreenExitCount,
+          })
+          .catch(() => {});
+      }
 
       setTerminatedScreen({
         resultId: createdResult.id,
@@ -209,6 +279,27 @@ export default function ExamInterface() {
     enabled: hasEnteredExam && !isSubmitting && !isFinalized && !terminatedScreen,
     onExpire: handleNormalSubmit,
   });
+
+  const handleForwardedMonitoringEvent = useCallback(
+    (payload) => {
+      recordMonitoringEvent(payload);
+      if (backendAttemptIdRef.current) {
+        const answeredCount = Object.keys(answersRef.current || {}).filter((k) =>
+          Boolean(answersRef.current[k])
+        ).length;
+        examService.recordStudentAttemptEvent(backendAttemptIdRef.current, {
+          answeredQuestionCount: answeredCount,
+          totalQuestionCount: questions.length,
+          eventType: payload.eventType,
+          label: payload.label,
+          countsAsTabSwitch: Boolean(payload.countsAsTabSwitch),
+          countsAsFocusLoss: Boolean(payload.countsAsFocusLoss),
+          countsAsFullscreenExit: Boolean(payload.countsAsFullscreenExit),
+        });
+      }
+    },
+    [recordMonitoringEvent, questions.length]
+  );
 
   const {
     tabSwitchCount,
@@ -230,7 +321,7 @@ export default function ExamInterface() {
         ? latestAttempt.fullscreenExitCount || 0
         : 0,
     deduplicationWindowMs: settings.deduplicationWindowMs || 800,
-    onRecordEvent: recordMonitoringEvent,
+    onRecordEvent: handleForwardedMonitoringEvent,
     onMaxTabSwitchesExceeded: handleAutoTerminate,
   });
 
@@ -250,6 +341,29 @@ export default function ExamInterface() {
       setAnswers(attempt.savedAnswers || {});
       setAttemptDurationMins(attempt.reattemptDurationMinutes || exam.durationMinutes);
     }
+
+    examService
+      .startStudentAttempt({
+        examId: exam.id,
+        examSnapshot: {
+          code: exam.code || '',
+          title: exam.title,
+          subject: exam.subject,
+          durationMinutes: exam.durationMinutes,
+          totalMarks: exam.totalMarks,
+          maxTabSwitches: exam.maxTabSwitches || 5,
+          totalQuestions: questions.length,
+          status: exam.status || 'Live',
+        },
+      })
+      .then((backendAttempt) => {
+        if (backendAttempt?.id) {
+          backendAttemptIdRef.current = backendAttempt.id;
+          socketService.emit('exam:join', { attemptId: backendAttempt.id });
+        }
+      })
+      .catch(() => {});
+
     setHasEnteredExam(true);
   };
 
@@ -378,18 +492,18 @@ export default function ExamInterface() {
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={() => navigate('/student')}
-                className="px-3.5 py-2 rounded text-xs font-medium border border-tce-border text-tce-charcoal hover:bg-gray-50"
+                className="w-full sm:w-auto min-h-[40px] px-3.5 py-2 rounded text-xs font-medium border border-tce-border text-tce-charcoal hover:bg-gray-50"
               >
                 Back to Dashboard
               </button>
               <button
                 type="button"
                 onClick={handleEnableFullscreenAndStart}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded text-xs font-heading font-bold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
+                className="w-full sm:w-auto min-h-[42px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded text-xs font-heading font-bold bg-tce-maroon hover:bg-tce-maroon-dark text-white"
               >
                 <Maximize className="w-4 h-4" />
                 ENABLE FULLSCREEN
@@ -418,24 +532,24 @@ export default function ExamInterface() {
   };
 
   return (
-    <div className="h-screen w-full overflow-hidden flex flex-col bg-tce-surface select-none">
-      {/* Top Bar */}
-      <header className="h-14 bg-white border-b border-tce-border px-4 lg:px-6 flex items-center justify-between gap-3 shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <img src={tceEmblem} alt="TCE Emblem" className="w-8 h-8 object-contain shrink-0" />
+    <div className="h-dvh w-full overflow-hidden flex flex-col bg-tce-surface select-none">
+      {/* Top Bar — Timer & Switches stay pinned cleanly on mobile & desktop */}
+      <header className="min-h-[3.5rem] bg-white border-b border-tce-border px-3 sm:px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <img src={tceEmblem} alt="TCE Emblem" className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0" />
           <div className="min-w-0">
             <h1 className="text-xs lg:text-sm font-heading font-bold text-tce-charcoal truncate">
               {exam.title}
             </h1>
             <p className="text-[11px] text-tce-muted truncate">
-              {user?.name} ({user?.registerNumber}) • Progress: {answeredCount}/{questions.length}
+              {user?.name} ({user?.registerNumber || 'Not Provided'}) • {answeredCount}/{questions.length}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <div
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-semibold ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-semibold ${
               tabSwitchCount >= maxTabSwitches
                 ? 'bg-tce-maroon-tint border-red-300 text-tce-maroon'
                 : tabSwitchCount > 0
@@ -443,14 +557,15 @@ export default function ExamInterface() {
                 : 'bg-tce-surface border-tce-border text-tce-charcoal'
             }`}
           >
-            <AlertTriangle className="w-3.5 h-3.5" />
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">Tab Switches:</span>
             <span>
-              Tab Switches: {tabSwitchCount}/{maxTabSwitches}
+              {tabSwitchCount}/{maxTabSwitches}
             </span>
           </div>
 
           <div
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-mono text-xs lg:text-sm font-bold border ${
+            className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded font-mono text-xs lg:text-sm font-bold border ${
               isUrgent
                 ? 'bg-tce-maroon text-white border-tce-maroon animate-pulse'
                 : isCritical
@@ -458,14 +573,24 @@ export default function ExamInterface() {
                 : 'bg-tce-blue text-white border-tce-blue'
             }`}
           >
-            <Clock className="w-3.5 h-3.5" />
+            <Clock className="w-3.5 h-3.5 shrink-0" />
             <span>{formatDurationSeconds(secondsLeft)}</span>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMobilePaletteOpen((v) => !v)}
+            className="lg:hidden inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-tce-border bg-white text-xs font-semibold text-tce-charcoal hover:bg-tce-surface"
+            aria-label="Toggle Question Palette"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-tce-blue" />
+            <span className="hidden xs:inline">Palette</span>
+          </button>
         </div>
       </header>
 
       {submissionError && (
-        <div className="px-4 py-2 bg-tce-maroon-tint border-b border-red-200 flex items-center justify-between gap-2 text-xs text-tce-maroon">
+        <div className="px-3 sm:px-4 py-2 bg-tce-maroon-tint border-b border-red-200 flex flex-wrap items-center justify-between gap-2 text-xs text-tce-maroon">
           <span>{submissionError}</span>
           <button
             type="button"
@@ -478,68 +603,74 @@ export default function ExamInterface() {
       )}
 
       {/* Main Question & Palette */}
-      <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-4 p-4">
-        <div className="lg:col-span-8 xl:col-span-9 flex flex-col justify-between gap-3 overflow-y-auto pr-1">
-          {questions.length === 0 ? (
-            <div className="bg-white border border-tce-border rounded-md p-8 text-center text-sm text-tce-muted">
-              No questions available for this examination.
-            </div>
-          ) : (
-            <QuestionCard
-              question={currentQuestion}
-              index={currentIndex}
-              total={questions.length}
-              selectedOption={answers[currentQuestion.id]}
-              isMarkedForReview={Boolean(markedReview[currentQuestion.id])}
-              disabled={isSubmitting || isFinalized}
-              onSelectOption={(qid, opt) =>
-                setAnswers((prev) => ({ ...prev, [qid]: opt }))
-              }
-              onToggleReview={(qid) =>
-                setMarkedReview((prev) => ({ ...prev, [qid]: !prev[qid] }))
-              }
-              onClearResponse={(qid) =>
-                setAnswers((prev) => {
-                  const copy = { ...prev };
-                  delete copy[qid];
-                  return copy;
-                })
-              }
-            />
-          )}
+      <div className="flex-1 min-h-0 overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 p-2.5 sm:p-4 relative">
+        <div className="lg:col-span-8 xl:col-span-9 min-h-0 flex flex-col justify-between gap-2.5 sm:gap-3">
+          <div className="flex-1 overflow-y-auto pr-0.5 sm:pr-1">
+            {questions.length === 0 ? (
+              <div className="bg-white border border-tce-border rounded-md p-6 sm:p-8 text-center text-sm text-tce-muted">
+                No questions available for this examination.
+              </div>
+            ) : (
+              <QuestionCard
+                question={currentQuestion}
+                index={currentIndex}
+                total={questions.length}
+                selectedOption={answers[currentQuestion.id]}
+                isMarkedForReview={Boolean(markedReview[currentQuestion.id])}
+                disabled={isSubmitting || isFinalized}
+                onSelectOption={(qid, opt) =>
+                  setAnswers((prev) => ({ ...prev, [qid]: opt }))
+                }
+                onToggleReview={(qid) =>
+                  setMarkedReview((prev) => ({ ...prev, [qid]: !prev[qid] }))
+                }
+                onClearResponse={(qid) =>
+                  setAnswers((prev) => {
+                    const copy = { ...prev };
+                    delete copy[qid];
+                    return copy;
+                  })
+                }
+              />
+            )}
+          </div>
 
-          <div className="bg-white border border-tce-border rounded-md shadow-card px-4 py-3 flex items-center justify-between gap-2 shrink-0">
-            <span className="text-[11px] text-tce-muted">
+          <div className="bg-white border border-tce-border rounded-md shadow-card px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <span className="text-[11px] text-tce-muted hidden sm:inline">
               Question {currentIndex + 1} of {questions.length} • Auto-saved
             </span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 disabled={currentIndex === 0 || isSubmitting || isFinalized}
                 onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded text-xs font-semibold border border-tce-border bg-white hover:bg-tce-surface disabled:opacity-40"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded text-xs font-semibold border border-tce-border bg-white hover:bg-tce-surface disabled:opacity-40"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 Previous
               </button>
 
-              {currentIndex < questions.length - 1 ? (
-                <button
-                  type="button"
-                  disabled={isSubmitting || isFinalized}
-                  onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
-                  className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded text-xs font-semibold bg-tce-blue hover:bg-tce-blue-dark text-white disabled:opacity-40"
-                >
-                  Next
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              ) : (
+              <div className="flex items-center gap-2">
+                {currentIndex < questions.length - 1 && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isFinalized}
+                    onClick={() => setCurrentIndex((i) => Math.min(questions.length - 1, i + 1))}
+                    className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3.5 py-1.5 rounded text-xs font-semibold bg-tce-blue hover:bg-tce-blue-dark text-white disabled:opacity-40"
+                  >
+                    Next
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={isSubmitting || isFinalized}
                   onClick={() => setConfirmSubmitOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white disabled:opacity-60"
+                  className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 py-1.5 rounded text-xs font-semibold bg-tce-maroon hover:bg-tce-maroon-dark text-white disabled:opacity-60 ${
+                    currentIndex < questions.length - 1 ? 'lg:hidden' : ''
+                  }`}
                 >
                   {isSubmitting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -548,20 +679,44 @@ export default function ExamInterface() {
                   )}
                   {isSubmitting ? 'Submitting...' : 'Submit Exam'}
                 </button>
-              )}
+              </div>
             </div>
           </div>
         </div>
 
-        <aside className="lg:col-span-4 xl:col-span-3 bg-white border border-tce-border rounded-md shadow-card p-4 flex flex-col justify-between gap-4 overflow-y-auto">
+        {/* Mobile Overlay Backdrop for Palette */}
+        {mobilePaletteOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-black/40 lg:hidden"
+            onClick={() => setMobilePaletteOpen(false)}
+          />
+        )}
+
+        <aside
+          className={`${
+            mobilePaletteOpen
+              ? 'fixed inset-y-0 right-0 z-40 w-72 max-w-[88vw] flex'
+              : 'hidden lg:flex'
+          } lg:static lg:col-span-4 xl:col-span-3 lg:w-auto bg-white border border-tce-border rounded-none lg:rounded-md shadow-elevated lg:shadow-card p-4 flex-col justify-between gap-4 overflow-y-auto`}
+        >
           <div className="space-y-3.5">
             <div className="pb-2 border-b border-tce-border flex items-center justify-between">
               <h2 className="text-xs font-heading font-bold text-tce-charcoal uppercase">
                 Question Palette
               </h2>
-              <span className="text-[11px] font-mono text-tce-muted">
-                {answeredCount}/{questions.length}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-mono text-tce-muted">
+                  {answeredCount}/{questions.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobilePaletteOpen(false)}
+                  className="lg:hidden p-1 rounded hover:bg-tce-surface text-tce-muted"
+                  aria-label="Close palette"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-2 text-center text-[11px]">
@@ -585,8 +740,11 @@ export default function ExamInterface() {
                   key={q.id}
                   type="button"
                   disabled={isSubmitting || isFinalized}
-                  onClick={() => setCurrentIndex(idx)}
-                  className={`h-9 rounded border text-xs font-mono font-semibold ${getPaletteButtonClass(
+                  onClick={() => {
+                    setCurrentIndex(idx);
+                    setMobilePaletteOpen(false);
+                  }}
+                  className={`h-10 lg:h-9 rounded border text-xs font-mono font-semibold ${getPaletteButtonClass(
                     q,
                     idx
                   )}`}
@@ -605,8 +763,11 @@ export default function ExamInterface() {
             <button
               type="button"
               disabled={isSubmitting || isFinalized}
-              onClick={() => setConfirmSubmitOpen(true)}
-              className="w-full py-2.5 rounded text-xs font-heading font-bold bg-tce-maroon hover:bg-tce-maroon-dark text-white flex items-center justify-center gap-2 disabled:opacity-60"
+              onClick={() => {
+                setMobilePaletteOpen(false);
+                setConfirmSubmitOpen(true);
+              }}
+              className="w-full min-h-[42px] py-2.5 rounded text-xs font-heading font-bold bg-tce-maroon hover:bg-tce-maroon-dark text-white flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {isSubmitting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
