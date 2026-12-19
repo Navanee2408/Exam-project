@@ -137,41 +137,49 @@ export async function generateResultPDF(result) {
   doc.text(`Subject: ${result.subject}`, margin + 4, y + 21);
   doc.text(`Submission Time: ${formatDateTime(result.submittedAt)}`, margin + 105, y + 21);
 
+  const isTerminated = result.attemptStatus === 'TERMINATED';
+  const passFailEnabled = Boolean(result.passFailEnabled);
+
+  const tableRows = [
+    ['Total Questions', String(result.totalQuestions)],
+    ['Correct Answers', result.correctAnswers ?? '—'],
+    ['Wrong Answers', result.wrongAnswers ?? '—'],
+    ['Unanswered Questions', String(result.unansweredQuestions ?? '—')],
+    [
+      'Obtained Marks',
+      result.obtainedMarks !== null && result.obtainedMarks !== undefined
+        ? `${result.obtainedMarks} / ${result.maxMarks}`
+        : '—',
+    ],
+    [
+      'Percentage',
+      result.percentage !== null && result.percentage !== undefined
+        ? `${Number(result.percentage).toFixed(2)}%`
+        : '—',
+    ],
+    ['Tab Switches Detected', String(result.tabSwitchCount || 0)],
+    ['Attempt Status', result.attemptStatus || 'SUBMITTED'],
+  ];
+
+  if (passFailEnabled || isTerminated) {
+    tableRows.push([
+      'Result',
+      isTerminated
+        ? 'TERMINATED'
+        : result.passed === true
+        ? 'PASS'
+        : result.passed === false
+        ? 'FAIL'
+        : 'SUBMITTED',
+    ]);
+  }
+
   y += 38;
   autoTable(doc, {
     startY: y,
     margin: { left: margin, right: margin },
     head: [['Evaluation Metric', 'Recorded Value']],
-    body: [
-      ['Total Questions', String(result.totalQuestions)],
-      ['Correct Answers', result.correctAnswers ?? '—'],
-      ['Wrong Answers', result.wrongAnswers ?? '—'],
-      ['Unanswered Questions', String(result.unansweredQuestions ?? '—')],
-      [
-        'Obtained Marks',
-        result.obtainedMarks !== null && result.obtainedMarks !== undefined
-          ? `${result.obtainedMarks} / ${result.maxMarks}`
-          : '—',
-      ],
-      [
-        'Percentage',
-        result.percentage !== null && result.percentage !== undefined
-          ? `${Number(result.percentage).toFixed(2)}%`
-          : '—',
-      ],
-      ['Tab Switches Detected', String(result.tabSwitchCount || 0)],
-      ['Attempt Status', result.attemptStatus || 'SUBMITTED'],
-      [
-        'Result',
-        result.attemptStatus === 'TERMINATED'
-          ? 'TERMINATED'
-          : result.passed === true
-          ? 'PASS'
-          : result.passed === false
-          ? 'FAIL'
-          : 'SUBMITTED',
-      ],
-    ],
+    body: tableRows,
     headStyles: { fillColor: [0, 32, 96], textColor: 255, fontSize: 9.5 },
     bodyStyles: { fontSize: 9, textColor: [31, 36, 45] },
     alternateRowStyles: { fillColor: [249, 250, 251] },
@@ -179,26 +187,37 @@ export async function generateResultPDF(result) {
   });
 
   const finalY = doc.lastAutoTable.finalY + 10;
-  const isTerminated = result.attemptStatus === 'TERMINATED';
-  if (isTerminated || !result.passed) {
+  const isNegativeOutcome = isTerminated || (passFailEnabled && result.passed === false);
+  const isPositiveOutcome = !isTerminated && passFailEnabled && result.passed === true;
+
+  if (isNegativeOutcome) {
     doc.setFillColor(253, 243, 243);
     doc.setDrawColor(129, 1, 0);
-  } else {
+  } else if (isPositiveOutcome) {
     doc.setFillColor(236, 253, 243);
     doc.setDrawColor(27, 110, 65);
+  } else {
+    doc.setFillColor(240, 245, 252);
+    doc.setDrawColor(0, 32, 96);
   }
   doc.rect(margin, finalY, pageWidth - margin * 2, 16, 'FD');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.setTextColor(
-    isTerminated || !result.passed ? 129 : 27,
-    isTerminated || !result.passed ? 1 : 110,
-    isTerminated || !result.passed ? 0 : 65
+    isNegativeOutcome ? 129 : isPositiveOutcome ? 27 : 0,
+    isNegativeOutcome ? 1 : isPositiveOutcome ? 110 : 32,
+    isNegativeOutcome ? 0 : isPositiveOutcome ? 65 : 96
   );
   doc.text(
     isTerminated
       ? `ATTEMPT TERMINATED (${result.terminationReason || 'Monitoring limit exceeded'})`
-      : `FINAL DECLARATION: ${result.passed ? 'PASS' : 'FAIL'} (${Number(result.percentage).toFixed(2)}%)`,
+      : passFailEnabled
+      ? `FINAL DECLARATION: ${result.passed ? 'PASS' : 'FAIL'} (${Number(result.percentage).toFixed(2)}%)`
+      : `RECORDED SCORE: ${result.obtainedMarks ?? '—'} / ${result.maxMarks ?? '—'} (${
+          result.percentage !== null && result.percentage !== undefined
+            ? `${Number(result.percentage).toFixed(2)}%`
+            : '—'
+        })`,
     pageWidth / 2,
     finalY + 10,
     { align: 'center' }
@@ -234,8 +253,11 @@ export async function generateCompleteExamResultsPDF({ exam, examResults }) {
   const totalStudents = examResults.length;
   const submittedStudents = examResults.filter((r) => r.attemptStatus !== 'TERMINATED').length;
   const terminatedStudents = examResults.filter((r) => r.attemptStatus === 'TERMINATED').length;
-  const passCount = examResults.filter((r) => r.attemptStatus !== 'TERMINATED' && r.passed).length;
-  const failCount = totalStudents - passCount;
+  const passFailEnabled = Boolean(exam?.passFailEnabled);
+  const passCount = passFailEnabled
+    ? examResults.filter((r) => r.attemptStatus !== 'TERMINATED' && r.passed === true).length
+    : 0;
+  const failCount = passFailEnabled ? totalStudents - passCount : 0;
 
   const marksArray = examResults.map((r) => Number(r.obtainedMarks || 0));
   const avgMarks =
@@ -284,7 +306,13 @@ export async function generateCompleteExamResultsPDF({ exam, examResults }) {
   doc.text(`Submitted Students: ${submittedStudents}`, 145, 48);
 
   doc.text(`Terminated Students: ${terminatedStudents}`, 205, 36);
-  doc.text(`Pass Count: ${passCount}   |   Fail Count: ${failCount}`, 205, 42);
+  doc.text(
+    passFailEnabled
+      ? `Pass Count: ${passCount}   |   Fail Count: ${failCount}`
+      : 'Pass/Fail Evaluation: Disabled',
+    205,
+    42
+  );
   doc.text(
     `Avg: ${avgMarks}   |   High: ${highestMarks}   |   Low: ${lowestMarks}`,
     205,
@@ -292,48 +320,100 @@ export async function generateCompleteExamResultsPDF({ exam, examResults }) {
   );
 
   // Student-wise Table with repeating headers and pagination
-  const tableRows = examResults.map((r, idx) => [
-    idx + 1,
-    formatRegisterNumber(r.registerNumber),
-    r.studentName,
-    r.email,
-    r.correctAnswers ?? '—',
-    r.wrongAnswers ?? '—',
-    r.unansweredQuestions ?? '—',
-    r.obtainedMarks !== null && r.obtainedMarks !== undefined
-      ? `${r.obtainedMarks} / ${r.maxMarks}`
-      : '—',
-    r.percentage !== null && r.percentage !== undefined
-      ? `${Number(r.percentage).toFixed(2)}%`
-      : '—',
-    r.attemptStatus === 'TERMINATED'
-      ? 'FAIL'
-      : r.passed === true
-      ? 'PASS'
-      : r.passed === false
-      ? 'FAIL'
-      : 'SUBMITTED',
-    r.attemptStatus || 'SUBMITTED',
-  ]);
+  const tableHead = passFailEnabled
+    ? [
+        [
+          'S.No',
+          'Register Number',
+          'Student Name',
+          'Email',
+          'Correct',
+          'Wrong',
+          'Unanswered',
+          'Marks',
+          'Percentage',
+          'Result',
+          'Attempt Status',
+        ],
+      ]
+    : [
+        [
+          'S.No',
+          'Register Number',
+          'Student Name',
+          'Email',
+          'Correct',
+          'Wrong',
+          'Unanswered',
+          'Marks',
+          'Percentage',
+          'Attempt Status',
+        ],
+      ];
+
+  const tableRows = examResults.map((r, idx) => {
+    const base = [
+      idx + 1,
+      formatRegisterNumber(r.registerNumber),
+      r.studentName,
+      r.email,
+      r.correctAnswers ?? '—',
+      r.wrongAnswers ?? '—',
+      r.unansweredQuestions ?? '—',
+      r.obtainedMarks !== null && r.obtainedMarks !== undefined
+        ? `${r.obtainedMarks} / ${r.maxMarks}`
+        : '—',
+      r.percentage !== null && r.percentage !== undefined
+        ? `${Number(r.percentage).toFixed(2)}%`
+        : '—',
+    ];
+    if (passFailEnabled) {
+      base.push(
+        r.attemptStatus === 'TERMINATED'
+          ? 'FAIL'
+          : r.passed === true
+          ? 'PASS'
+          : r.passed === false
+          ? 'FAIL'
+          : '—'
+      );
+    }
+    base.push(r.attemptStatus || 'SUBMITTED');
+    return base;
+  });
+
+  const statusColumnIndex = passFailEnabled ? 10 : 9;
+  const colStyles = passFailEnabled
+    ? {
+        0: { halign: 'center', cellWidth: 11 },
+        1: { cellWidth: 24 },
+        2: { cellWidth: 38 },
+        3: { cellWidth: 54 },
+        4: { halign: 'center', cellWidth: 16 },
+        5: { halign: 'center', cellWidth: 15 },
+        6: { halign: 'center', cellWidth: 20 },
+        7: { halign: 'center', cellWidth: 20 },
+        8: { halign: 'center', cellWidth: 20 },
+        9: { halign: 'center', cellWidth: 16, fontStyle: 'bold' },
+        10: { halign: 'center', cellWidth: 26, fontStyle: 'bold' },
+      }
+    : {
+        0: { halign: 'center', cellWidth: 12 },
+        1: { cellWidth: 26 },
+        2: { cellWidth: 42 },
+        3: { cellWidth: 58 },
+        4: { halign: 'center', cellWidth: 17 },
+        5: { halign: 'center', cellWidth: 16 },
+        6: { halign: 'center', cellWidth: 21 },
+        7: { halign: 'center', cellWidth: 22 },
+        8: { halign: 'center', cellWidth: 22 },
+        9: { halign: 'center', cellWidth: 28, fontStyle: 'bold' },
+      };
 
   autoTable(doc, {
     startY: 56,
     margin: { left: margin, right: margin, top: 30, bottom: 18 },
-    head: [
-      [
-        'S.No',
-        'Register Number',
-        'Student Name',
-        'Email',
-        'Correct',
-        'Wrong',
-        'Unanswered',
-        'Marks',
-        'Percentage',
-        'Result',
-        'Attempt Status',
-      ],
-    ],
+    head: tableHead,
     body: tableRows,
     showHead: 'everyPage',
     headStyles: {
@@ -349,21 +429,9 @@ export async function generateCompleteExamResultsPDF({ exam, examResults }) {
     alternateRowStyles: {
       fillColor: [248, 249, 250],
     },
-    columnStyles: {
-      0: { halign: 'center', cellWidth: 11 },
-      1: { cellWidth: 24 },
-      2: { cellWidth: 38 },
-      3: { cellWidth: 54 },
-      4: { halign: 'center', cellWidth: 16 },
-      5: { halign: 'center', cellWidth: 15 },
-      6: { halign: 'center', cellWidth: 20 },
-      7: { halign: 'center', cellWidth: 20 },
-      8: { halign: 'center', cellWidth: 20 },
-      9: { halign: 'center', cellWidth: 16, fontStyle: 'bold' },
-      10: { halign: 'center', cellWidth: 26, fontStyle: 'bold' },
-    },
+    columnStyles: colStyles,
     didParseCell(data) {
-      if (data.section === 'body' && data.column.index === 10) {
+      if (data.section === 'body' && data.column.index === statusColumnIndex) {
         if (data.cell.raw === 'TERMINATED') {
           data.cell.styles.textColor = [129, 1, 0];
         } else {

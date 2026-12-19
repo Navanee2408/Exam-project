@@ -33,26 +33,62 @@ export const updateStudentStatusSchema = z.object({
   active: z.boolean({ required_error: 'Active boolean status is required.' }),
 });
 
-export const syncExamSchema = z.object({
-  externalId: z.string().trim().min(1).optional(),
-  code: z.string().trim().max(40).optional().default(''),
-  title: z.string().trim().min(2, 'Examination title is required.'),
-  subject: z.string().trim().min(1, 'Subject is required.'),
-  description: z.string().trim().optional().default(''),
-  examDate: z.string().trim().optional().default(''),
-  startTime: z.string().trim().optional().default(''),
-  endTime: z.string().trim().optional().default(''),
-  durationMinutes: z.number().int().min(1).max(480).optional().default(45),
-  totalMarks: z.number().min(0).optional().default(0),
-  passPercentage: z.number().min(0).max(100).optional().default(50),
-  maxTabSwitches: z.number().int().min(1).max(20).optional().default(5),
-  negativeMarkingEnabled: z.boolean().optional().default(false),
-  negativeMarkValue: z.number().min(0).optional().default(0),
-  questionIds: z.array(z.string()).optional().default([]),
-  totalQuestions: z.number().int().min(0).optional().default(0),
-  status: z.enum(['Draft', 'Published', 'Live', 'Completed', 'Cancelled']).optional().default('Draft'),
-  startedAt: z.string().nullable().optional(),
-  endedAt: z.string().nullable().optional(),
+export const syncExamSchema = z
+  .object({
+    externalId: z.string().trim().min(1).optional(),
+    code: z.string().trim().max(40).optional().default(''),
+    title: z.string().trim().min(2, 'Examination title is required.'),
+    subject: z.string().trim().min(1, 'Subject is required.'),
+    description: z.string().trim().optional().default(''),
+    examDate: z.string().trim().optional().default(''),
+    startTime: z.string().trim().optional().default(''),
+    endTime: z.string().trim().optional().default(''),
+    durationMinutes: z.number().int().min(1).max(480).optional().default(45),
+    totalMarks: z.number().min(0).optional().default(0),
+    passPercentage: z.number().min(0).max(100).optional().default(50),
+    passFailEnabled: z.boolean().optional().default(false),
+    passingMarks: z
+      .number()
+      .min(0, 'Passing marks must be greater than or equal to 0.')
+      .nullable()
+      .optional()
+      .default(null),
+    resultsPublished: z.boolean().optional().default(false),
+    maxTabSwitches: z.number().int().min(1).max(20).optional().default(5),
+    negativeMarkingEnabled: z.boolean().optional().default(false),
+    negativeMarkValue: z.number().min(0).optional().default(0),
+    questionIds: z.array(z.string()).optional().default([]),
+    totalQuestions: z.number().int().min(0).optional().default(0),
+    status: z.enum(['Draft', 'Published', 'Live', 'Completed', 'Cancelled']).optional().default('Draft'),
+    startedAt: z.string().nullable().optional(),
+    endedAt: z.string().nullable().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.passFailEnabled) {
+      if (data.passingMarks === null || data.passingMarks === undefined || Number.isNaN(data.passingMarks)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['passingMarks'],
+          message: 'Passing marks are required when Pass / Fail evaluation is enabled.',
+        });
+      } else if (data.passingMarks < 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['passingMarks'],
+          message: 'Passing marks must be greater than or equal to 0.',
+        });
+      } else if (data.passingMarks > Number(data.totalMarks || 0)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['passingMarks'],
+          message: 'Passing marks cannot exceed total marks.',
+        });
+      }
+    }
+  });
+
+export const publishResultsSchema = z.object({
+  resultsPublished: z.boolean({ required_error: 'resultsPublished boolean status is required.' }),
 });
 
 export const reattemptDecisionSchema = z.object({
@@ -96,7 +132,7 @@ export const submitAttemptSchema = z.object({
   obtainedMarks: z.number().min(0).optional(),
   maxMarks: z.number().min(0).optional(),
   percentage: z.number().min(0).max(100).optional(),
-  passed: z.boolean().optional(),
+  passed: z.boolean().nullable().optional(),
   attemptStatus: z.enum(['SUBMITTED', 'TERMINATED']).optional(),
   isTermination: z.boolean().optional(),
   terminationReason: z.string().trim().max(250).optional().nullable(),
@@ -114,7 +150,7 @@ export const syncResultBackfillSchema = z.object({
   obtainedMarks: z.number().min(0),
   maxMarks: z.number().min(0),
   percentage: z.number().min(0).max(100),
-  passed: z.boolean(),
+  passed: z.boolean().nullable().optional().default(null),
   attemptStatus: z.enum(['SUBMITTED', 'TERMINATED']).optional().default('SUBMITTED'),
 });
 

@@ -30,10 +30,13 @@ describe('TCE Exam Portal Backend API', () => {
     const res = await fetch(`${baseUrl}/api/health`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, {
-      success: true,
-      message: 'TCE Exam Portal API is running',
-    });
+    assert.equal(body.success, true);
+    assert.equal(body.message, 'TCE Exam Portal API is running');
+    assert.ok(['ok', 'degraded'].includes(body.status));
+    assert.equal(typeof body.database?.status, 'string');
+    assert.equal(typeof body.database?.ready, 'boolean');
+    assert.equal(typeof body.uptimeSeconds, 'number');
+    assert.equal(typeof body.timestamp, 'string');
   });
 
   it('GET /api/non-existent returns 404 JSON error', async () => {

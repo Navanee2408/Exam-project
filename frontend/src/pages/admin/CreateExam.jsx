@@ -34,6 +34,9 @@ const DEFAULT_FORM = {
   durationMinutes: 45,
   totalMarks: 10,
   passPercentage: 50,
+  passFailEnabled: false,
+  passingMarks: '',
+  resultsPublished: false,
   negativeMarkingEnabled: false,
   negativeMarkValue: 0.5,
   maxTabSwitches: 5,
@@ -85,6 +88,14 @@ export default function CreateExam() {
         durationMinutes: existingExam.durationMinutes || 45,
         totalMarks: existingExam.totalMarks || 10,
         passPercentage: existingExam.passPercentage || 50,
+        passFailEnabled: Boolean(existingExam.passFailEnabled),
+        passingMarks:
+          existingExam.passFailEnabled &&
+          existingExam.passingMarks !== null &&
+          existingExam.passingMarks !== undefined
+            ? String(existingExam.passingMarks)
+            : '',
+        resultsPublished: Boolean(existingExam.resultsPublished),
         negativeMarkingEnabled: Boolean(existingExam.negativeMarkingEnabled),
         negativeMarkValue: existingExam.negativeMarkValue || 0,
         maxTabSwitches: existingExam.maxTabSwitches || 5,
@@ -172,7 +183,10 @@ export default function CreateExam() {
       endTime: form.endTime,
       durationMinutes: Number(form.durationMinutes),
       totalMarks: Number(form.totalMarks),
-      passPercentage: Number(form.passPercentage),
+      passPercentage: Number(form.passPercentage || 50),
+      passFailEnabled: Boolean(form.passFailEnabled),
+      passingMarks: form.passFailEnabled ? Number(form.passingMarks) : null,
+      resultsPublished: Boolean(form.resultsPublished),
       negativeMarkingEnabled: Boolean(form.negativeMarkingEnabled),
       negativeMarkValue: form.negativeMarkingEnabled ? Number(form.negativeMarkValue || 0) : 0,
       maxTabSwitches: Number(form.maxTabSwitches || 5),
@@ -362,19 +376,9 @@ export default function CreateExam() {
                 onChange={(e) => setForm({ ...form, totalMarks: e.target.value })}
                 className="w-full px-3 py-1.5 text-xs border border-tce-border rounded"
               />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-tce-charcoal mb-1">
-                Pass Percentage (%) *
-              </label>
-              <input
-                type="number"
-                min="1"
-                max="100"
-                value={form.passPercentage}
-                onChange={(e) => setForm({ ...form, passPercentage: e.target.value })}
-                className="w-full px-3 py-1.5 text-xs border border-tce-border rounded"
-              />
+              {errors.totalMarks && (
+                <p className="text-[11px] text-tce-maroon mt-0.5">{errors.totalMarks}</p>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium text-tce-charcoal mb-1">
@@ -416,6 +420,77 @@ export default function CreateExam() {
                   />
                 )}
               </div>
+            </div>
+
+            <div className="col-span-1 sm:col-span-2 md:col-span-2 border border-tce-border rounded p-2.5 bg-tce-surface/50 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="passfail-toggle" className="text-xs font-medium text-tce-charcoal cursor-pointer">
+                  Enable Pass / Fail Evaluation
+                </label>
+                <input
+                  id="passfail-toggle"
+                  type="checkbox"
+                  checked={Boolean(form.passFailEnabled)}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      passFailEnabled: e.target.checked,
+                      passingMarks: e.target.checked ? form.passingMarks : '',
+                    })
+                  }
+                  className="h-4 w-4 accent-tce-maroon cursor-pointer"
+                />
+              </div>
+              {form.passFailEnabled ? (
+                <div>
+                  <label
+                    htmlFor="passing-marks-input"
+                    className="block text-[11px] font-medium text-tce-charcoal mb-1"
+                  >
+                    Passing Marks * (0 to {form.totalMarks || 0})
+                  </label>
+                  <input
+                    id="passing-marks-input"
+                    type="number"
+                    min="0"
+                    max={form.totalMarks || undefined}
+                    step="0.5"
+                    value={form.passingMarks}
+                    onChange={(e) => setForm({ ...form, passingMarks: e.target.value })}
+                    placeholder="e.g., 40"
+                    className="w-full px-3 py-1.5 text-xs border border-tce-border rounded bg-white"
+                  />
+                  {errors.passingMarks && (
+                    <p className="text-[11px] text-tce-maroon mt-0.5">{errors.passingMarks}</p>
+                  )}
+                </div>
+              ) : (
+                <p className="text-[11px] text-tce-muted">
+                  Disabled — Student results will show obtained marks and percentage only.
+                </p>
+              )}
+            </div>
+
+            <div className="col-span-1 sm:col-span-2 md:col-span-2 border border-tce-border rounded p-2.5 bg-tce-surface/50 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="publish-results-toggle" className="text-xs font-medium text-tce-charcoal cursor-pointer">
+                  Publish Results to Students
+                </label>
+                <input
+                  id="publish-results-toggle"
+                  type="checkbox"
+                  checked={Boolean(form.resultsPublished)}
+                  onChange={(e) =>
+                    setForm({ ...form, resultsPublished: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-tce-blue cursor-pointer"
+                />
+              </div>
+              <p className="text-[11px] text-tce-muted">
+                {form.resultsPublished
+                  ? 'Published — Students can view their marks after submitting.'
+                  : 'Hidden (Default) — Students see submission confirmation until admin publishes results.'}
+              </p>
             </div>
 
             <div className="col-span-1 sm:col-span-2">

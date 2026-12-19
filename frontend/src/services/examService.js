@@ -90,10 +90,16 @@ export function evaluateSubmission({
   obtainedMarks = Math.max(0, Number(obtainedMarks.toFixed(2)));
   const effectiveMax = maxMarks > 0 ? maxMarks : Number(exam.totalMarks) || 1;
   const percentage = Number(((obtainedMarks / effectiveMax) * 100).toFixed(2));
-  const passed =
-    attemptStatus === 'TERMINATED'
-      ? false
-      : percentage >= Number(exam.passPercentage || 50);
+  const passFailEnabled = Boolean(exam?.passFailEnabled);
+  const passingMarks =
+    passFailEnabled && exam?.passingMarks !== null && exam?.passingMarks !== undefined
+      ? Number(exam.passingMarks)
+      : null;
+  const passed = !passFailEnabled
+    ? null
+    : attemptStatus === 'TERMINATED'
+    ? false
+    : obtainedMarks >= Number(passingMarks ?? 0);
 
   return {
     totalQuestions: examQuestions.length,
@@ -103,6 +109,8 @@ export function evaluateSubmission({
     obtainedMarks,
     maxMarks: effectiveMax,
     percentage,
+    passFailEnabled,
+    passingMarks,
     passed,
     attemptStatus,
     terminationReason,

@@ -75,6 +75,7 @@ userSchema.index(
     partialFilterExpression: { role: 'ADMIN' },
   }
 );
+userSchema.index({ email: 1, role: 1 });
 userSchema.index({ role: 1, createdAt: -1 });
 userSchema.index({ role: 1, active: 1 });
 userSchema.index(

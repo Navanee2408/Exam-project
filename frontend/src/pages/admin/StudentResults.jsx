@@ -95,8 +95,14 @@ export default function StudentResults() {
     const q = search.trim().toLowerCase();
     const list = resolvedResults.filter((r) => {
       const matchExam = matchesExamIdentifier(r, examFilter, allExams);
-      const isPass = r.attemptStatus !== 'TERMINATED' && r.passed === true;
-      const isFail = r.attemptStatus === 'TERMINATED' || r.passed === false;
+      const matchedExam = allExams.find((ex) => matchesExamIdentifier(r, ex.id, [ex]));
+      const passFailEnabled =
+        typeof r.passFailEnabled === 'boolean'
+          ? r.passFailEnabled
+          : Boolean(matchedExam?.passFailEnabled);
+      const isPass = passFailEnabled && r.attemptStatus !== 'TERMINATED' && r.passed === true;
+      const isFail =
+        r.attemptStatus === 'TERMINATED' || (passFailEnabled && r.passed === false);
       const matchResult =
         resultFilter === 'ALL' ||
         (resultFilter === 'PASS' && isPass) ||
@@ -206,28 +212,37 @@ export default function StudentResults() {
       'Attempt Status',
       'Submission Time',
     ];
-    const rows = filtered.map((r, idx) => [
-      idx + 1,
-      r.registerNumber,
-      r.studentName,
-      r.email,
-      r.correctAnswers ?? '—',
-      r.wrongAnswers ?? '—',
-      r.unansweredQuestions ?? '—',
-      r.obtainedMarks !== null && r.obtainedMarks !== undefined
-        ? `${r.obtainedMarks} / ${r.maxMarks}`
-        : `${r.answeredQuestionCount ?? 0} / ${r.totalQuestions ?? 0} ans`,
-      r.percentage !== null && r.percentage !== undefined ? `${r.percentage}%` : '—',
-      r.attemptStatus === 'TERMINATED'
-        ? 'FAIL'
-        : r.passed === true
-        ? 'PASS'
-        : r.passed === false
-        ? 'FAIL'
-        : 'SUBMITTED',
-      r.attemptStatus || 'SUBMITTED',
-      formatDateTime(r.submittedAt),
-    ]);
+    const rows = filtered.map((r, idx) => {
+      const matchedExam = allExams.find((ex) => matchesExamIdentifier(r, ex.id, [ex]));
+      const passFailEnabled =
+        typeof r.passFailEnabled === 'boolean'
+          ? r.passFailEnabled
+          : Boolean(matchedExam?.passFailEnabled);
+      return [
+        idx + 1,
+        r.registerNumber,
+        r.studentName,
+        r.email,
+        r.correctAnswers ?? '—',
+        r.wrongAnswers ?? '—',
+        r.unansweredQuestions ?? '—',
+        r.obtainedMarks !== null && r.obtainedMarks !== undefined
+          ? `${r.obtainedMarks} / ${r.maxMarks}`
+          : `${r.answeredQuestionCount ?? 0} / ${r.totalQuestions ?? 0} ans`,
+        r.percentage !== null && r.percentage !== undefined ? `${r.percentage}%` : '—',
+        r.attemptStatus === 'TERMINATED'
+          ? 'TERMINATED'
+          : !passFailEnabled
+          ? 'Not Evaluated'
+          : r.passed === true
+          ? 'PASS'
+          : r.passed === false
+          ? 'FAIL'
+          : 'SUBMITTED',
+        r.attemptStatus || 'SUBMITTED',
+        formatDateTime(r.submittedAt),
+      ];
+    });
     exportToCSV('tce_exam_results.csv', headers, rows);
   };
 
@@ -376,9 +391,16 @@ export default function StudentResults() {
                 </tr>
               ) : (
                 filtered.map((r, idx) => {
+                  const matchedExam = allExams.find((ex) => matchesExamIdentifier(r, ex.id, [ex]));
+                  const passFailEnabled =
+                    typeof r.passFailEnabled === 'boolean'
+                      ? r.passFailEnabled
+                      : Boolean(matchedExam?.passFailEnabled);
                   const outcome =
                     r.attemptStatus === 'TERMINATED'
-                      ? 'FAIL'
+                      ? 'TERMINATED'
+                      : !passFailEnabled
+                      ? 'Not Evaluated'
                       : r.passed === true
                       ? 'PASS'
                       : r.passed === false
@@ -456,7 +478,7 @@ export default function StudentResults() {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-3 sm:p-5">
-              <ResultPDF result={selectedResult} />
+              <ResultPDF result={selectedResult} isAdminView />
             </div>
           </div>
         </div>

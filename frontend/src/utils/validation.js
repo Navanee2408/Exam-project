@@ -52,12 +52,16 @@ export function validateExamForm(form, isEditing = false) {
   if (!form.totalMarks || Number(form.totalMarks) <= 0) {
     errors.totalMarks = 'Total marks must be greater than 0.';
   }
-  if (
-    form.passPercentage === '' ||
-    Number(form.passPercentage) < 1 ||
-    Number(form.passPercentage) > 100
-  ) {
-    errors.passPercentage = 'Pass percentage must be between 1 and 100.';
+  if (form.passFailEnabled) {
+    const rawPassing = form.passingMarks;
+    const numPassing = Number(rawPassing);
+    if (rawPassing === '' || rawPassing === null || rawPassing === undefined || Number.isNaN(numPassing)) {
+      errors.passingMarks = 'Passing marks are required when Pass / Fail evaluation is enabled.';
+    } else if (numPassing < 0) {
+      errors.passingMarks = 'Passing marks must be greater than or equal to 0.';
+    } else if (numPassing > Number(form.totalMarks || 0)) {
+      errors.passingMarks = 'Passing marks cannot exceed total marks.';
+    }
   }
   if (form.negativeMarkingEnabled && Number(form.negativeMarkValue) < 0) {
     errors.negativeMarkValue = 'Negative mark value cannot be negative.';

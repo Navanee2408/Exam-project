@@ -87,7 +87,9 @@ export default function ExamCard({
 
       <div className="pt-2.5 border-t border-tce-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <span className="text-[11px] text-tce-muted">
-          Pass: {exam.passPercentage}% • Max Switches: {exam.maxTabSwitches || 5}
+          {exam.passFailEnabled && exam.passingMarks !== null && exam.passingMarks !== undefined
+            ? `Pass: ${exam.passingMarks}/${exam.totalMarks} • Max Switches: ${exam.maxTabSwitches || 5}`
+            : `Total: ${exam.totalMarks} Marks • Max Switches: ${exam.maxTabSwitches || 5}`}
         </span>
 
         {canEnter ? (
@@ -106,7 +108,7 @@ export default function ExamCard({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-blue-tint hover:bg-blue-100 text-tce-blue transition-colors"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            View Result
+            {exam.resultsPublished ? 'View Result' : 'Submission Status'}
           </button>
         ) : isTerminatedLocked || isRejected ? (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-tce-maroon">
@@ -120,7 +122,7 @@ export default function ExamCard({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-tce-blue-tint hover:bg-blue-100 text-tce-blue transition-colors"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
-            View Result
+            {exam.resultsPublished ? 'View Result' : 'Submission Status'}
           </button>
         ) : (
           <span className="text-[11px] font-medium text-tce-muted">

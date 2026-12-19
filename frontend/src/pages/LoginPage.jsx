@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, Loader2, Lock, Mail } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Loader2, Lock, Mail, RefreshCw } from 'lucide-react';
 import tceEmblem from '../assets/tce-emblem.png';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
@@ -11,13 +11,17 @@ export default function LoginPage() {
   const [activeTab, setActiveTab] = useState('student'); // 'student' | 'admin'
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [errorRetryable, setErrorRetryable] = useState(false);
+  const [isSubmittingAdmin, setIsSubmittingAdmin] = useState(false);
   const [gisReady, setGisReady] = useState(() =>
     Boolean(typeof window !== 'undefined' && window.google?.accounts?.id)
   );
   const [gisLoadError, setGisLoadError] = useState('');
 
   const googleButtonRef = useRef(null);
+  const adminSubmittingRef = useRef(false);
 
   const { loginStudent, loginAdmin, loading } = useAuth();
   const { addToast } = useToast();
@@ -26,6 +30,7 @@ export default function LoginPage() {
   const handleGoogleCredential = useCallback(
     async (response) => {
       setError('');
+      setErrorRetryable(false);
       if (!response?.credential) {
         setError('Google Sign-In did not return a valid credential token.');
         return;
@@ -41,6 +46,7 @@ export default function LoginPage() {
         navigate('/student', { replace: true });
       } catch (err) {
         setError(err.message || 'Unable to verify TCE student Google account.');
+        setErrorRetryable(Boolean(err?.isRetryable));
       }
     },
     [loginStudent, addToast, navigate]
@@ -109,11 +115,17 @@ export default function LoginPage() {
     });
   }, [activeTab, gisReady, handleGoogleCredential]);
 
-  const handleAdminLogin = async (e) => {
-    e.preventDefault();
+  const performAdminLogin = async () => {
+    if (adminSubmittingRef.current || loading || isSubmittingAdmin) return;
+    adminSubmittingRef.current = true;
+    setIsSubmittingAdmin(true);
     setError('');
+    setErrorRetryable(false);
+
     try {
       await loginAdmin(adminEmail, adminPassword);
+      setAdminPassword('');
+      setShowPassword(false);
       addToast({
         title: 'Administrator Sign-In Successful',
         message: 'Welcome to the TCE Examination Control Portal.',
@@ -122,8 +134,19 @@ export default function LoginPage() {
       navigate('/admin', { replace: true });
     } catch (err) {
       setError(err.message || 'Invalid administrator credentials.');
+      setErrorRetryable(Boolean(err?.isRetryable));
+    } finally {
+      adminSubmittingRef.current = false;
+      setIsSubmittingAdmin(false);
     }
   };
+
+  const handleAdminLogin = async (e) => {
+    e.preventDefault();
+    await performAdminLogin();
+  };
+
+  const isAuthBusy = loading || isSubmittingAdmin;
 
   return (
     <div className="min-h-dvh w-full overflow-x-hidden bg-tce-surface flex flex-col justify-between">
@@ -161,6 +184,8 @@ export default function LoginPage() {
                 onClick={() => {
                   setActiveTab('student');
                   setError('');
+                  setErrorRetryable(false);
+                  setShowPassword(false);
                 }}
                 className={`min-h-[40px] py-2 px-2 sm:px-3 rounded text-xs font-heading font-semibold transition-colors ${
                   activeTab === 'student'
@@ -175,6 +200,8 @@ export default function LoginPage() {
                 onClick={() => {
                   setActiveTab('admin');
                   setError('');
+                  setErrorRetryable(false);
+                  setShowPassword(false);
                 }}
                 className={`min-h-[40px] py-2 px-2 sm:px-3 rounded text-xs font-heading font-semibold transition-colors ${
                   activeTab === 'admin'
@@ -189,10 +216,23 @@ export default function LoginPage() {
             {error && (
               <div
                 role="alert"
-                className="p-3 rounded border border-red-200 bg-tce-maroon-tint flex items-start gap-2 text-xs text-tce-maroon"
+                className="p-3 rounded border border-red-200 bg-tce-maroon-tint flex items-start justify-between gap-2 text-xs text-tce-maroon"
               >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span className="break-words">{error}</span>
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span className="break-words">{error}</span>
+                </div>
+                {errorRetryable && activeTab === 'admin' && (
+                  <button
+                    type="button"
+                    disabled={isAuthBusy}
+                    onClick={performAdminLogin}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-tce-maroon/40 text-[11px] font-semibold text-tce-maroon hover:bg-red-50 shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Retry
+                  </button>
+                )}
               </div>
             )}
 
@@ -237,14 +277,16 @@ export default function LoginPage() {
                     Administrator Email
                   </label>
                   <div className="relative">
-                    <Mail className="w-4 h-4 text-tce-muted absolute left-3 top-3" />
+                    <Mail className="w-4 h-4 text-tce-muted absolute left-3 top-3 pointer-events-none" />
                     <input
                       id="admin-email-input"
                       type="email"
                       value={adminEmail}
                       onChange={(e) => setAdminEmail(e.target.value)}
                       placeholder="admin@tce.edu"
-                      className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue"
+                      autoComplete="username"
+                      disabled={isAuthBusy}
+                      className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue disabled:bg-tce-surface"
                       required
                     />
                   </div>
@@ -258,26 +300,42 @@ export default function LoginPage() {
                     Password
                   </label>
                   <div className="relative">
-                    <Lock className="w-4 h-4 text-tce-muted absolute left-3 top-3" />
+                    <Lock className="w-4 h-4 text-tce-muted absolute left-3 top-3 pointer-events-none" />
                     <input
                       id="admin-password-input"
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       value={adminPassword}
                       onChange={(e) => setAdminPassword(e.target.value)}
                       placeholder="Enter administrator password"
-                      className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue"
+                      autoComplete="current-password"
+                      disabled={isAuthBusy}
+                      className="w-full min-h-[40px] pl-9 pr-10 py-2 text-xs border border-tce-border rounded focus:outline-none focus:border-tce-blue disabled:bg-tce-surface"
                       required
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      aria-pressed={showPassword}
+                      title={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded text-tce-muted hover:text-tce-charcoal focus:outline-none focus:ring-2 focus:ring-tce-blue"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  disabled={loading}
+                  disabled={isAuthBusy}
                   className="w-full min-h-[42px] py-2.5 px-4 rounded bg-tce-maroon hover:bg-tce-maroon-dark text-white font-heading font-semibold text-xs flex items-center justify-center gap-2 transition-colors disabled:opacity-60"
                 >
-                  {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>{loading ? 'Authenticating...' : 'Sign In as Examination Admin'}</span>
+                  {isAuthBusy && <Loader2 className="w-4 h-4 animate-spin" />}
+                  <span>{isAuthBusy ? 'Authenticating...' : 'Sign In as Examination Admin'}</span>
                 </button>
               </form>
             )}

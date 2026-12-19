@@ -5,10 +5,14 @@ import StatusBadge from './StatusBadge';
 import { formatDateTime } from '../utils/dateUtils';
 import { formatRegisterNumber, generateResultPDF } from '../utils/pdfGenerator';
 
-export default function ResultPDF({ result }) {
+export default function ResultPDF({ result, isAdminView = false }) {
   if (!result) return null;
+  if (!isAdminView && result.resultsPublished === false) {
+    return null;
+  }
 
   const isTerminated = result.attemptStatus === 'TERMINATED';
+  const passFailEnabled = Boolean(result.passFailEnabled);
   const displayRegisterNumber = formatRegisterNumber(result.registerNumber);
 
   return (
@@ -155,18 +159,24 @@ export default function ResultPDF({ result }) {
 
           <div
             className={`px-4 py-3 rounded border text-center font-heading font-bold text-sm ${
-              isTerminated || result.passed === false
+              isTerminated || (passFailEnabled && result.passed === false)
                 ? 'bg-tce-maroon-tint border-tce-maroon text-tce-maroon'
-                : 'bg-emerald-50 border-tce-green text-tce-green'
+                : passFailEnabled && result.passed === true
+                ? 'bg-emerald-50 border-tce-green text-tce-green'
+                : 'bg-tce-blue-tint border-tce-blue/40 text-tce-blue'
             }`}
           >
             {isTerminated
               ? `ATTEMPT TERMINATED — ${result.terminationReason || 'Session terminated by monitoring policy'}`
-              : result.passed === true
+              : passFailEnabled && result.passed === true
               ? `FINAL RESULT: PASS (${Number(result.percentage).toFixed(2)}%)`
-              : result.passed === false
+              : passFailEnabled && result.passed === false
               ? `FINAL RESULT: FAIL (${Number(result.percentage).toFixed(2)}%)`
-              : 'STATUS: SUBMITTED'}
+              : `RECORDED SCORE: ${result.obtainedMarks ?? '—'} / ${result.maxMarks ?? '—'} (${
+                  result.percentage !== null && result.percentage !== undefined
+                    ? `${Number(result.percentage).toFixed(2)}%`
+                    : '—'
+                })`}
           </div>
 
           <div className="pt-3 border-t border-tce-border flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[10px] text-tce-muted">

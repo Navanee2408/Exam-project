@@ -8,6 +8,7 @@ import {
   Download,
   Edit2,
   Eye,
+  EyeOff,
   FilePlus2,
   Play,
   RefreshCw,
@@ -44,6 +45,7 @@ export default function ManageExams() {
     endExam,
     cancelExam,
     deleteExam,
+    setExamResultsPublication,
   } = useExamPortal();
   const { addToast } = useToast();
   const navigate = useNavigate();
@@ -136,6 +138,26 @@ export default function ManageExams() {
         message: `${exam.title} has been deleted.`,
         type: 'info',
       });
+    } else if (type === 'publish-results') {
+      setExamResultsPublication(exam.id, true)
+        .then(() => {
+          addToast({
+            title: 'Results Published',
+            message: `Results for ${exam.title} are now visible to students who completed the exam.`,
+            type: 'success',
+          });
+        })
+        .catch(() => {});
+    } else if (type === 'hide-results') {
+      setExamResultsPublication(exam.id, false)
+        .then(() => {
+          addToast({
+            title: 'Results Hidden',
+            message: `Results for ${exam.title} are now hidden from students.`,
+            type: 'info',
+          });
+        })
+        .catch(() => {});
     }
 
     setConfirmAction(null);
@@ -300,7 +322,12 @@ export default function ManageExams() {
                         {displayQuestionCount} Qs • {sumMarks}/{ex.totalMarks} M
                       </td>
                       <td className="py-2.5 px-3">
-                        <StatusBadge status={ex.status} showDot={ex.status === 'Live'} />
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge status={ex.status} showDot={ex.status === 'Live'} />
+                          <StatusBadge
+                            status={ex.resultsPublished ? 'Results Published' : 'Results Hidden'}
+                          />
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -332,6 +359,27 @@ export default function ManageExams() {
                             >
                               <Square className="w-3 h-3" />
                               End Exam
+                            </button>
+                          )}
+                          {ex.resultsPublished ? (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmAction({ type: 'hide-results', exam: ex })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-800"
+                              title="Hide results from students"
+                            >
+                              <EyeOff className="w-3 h-3" />
+                              Hide Results
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmAction({ type: 'publish-results', exam: ex })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-tce-blue-tint hover:bg-blue-100 text-tce-blue border border-blue-200"
+                              title="Publish results to students"
+                            >
+                              <Award className="w-3 h-3" />
+                              Publish Results
                             </button>
                           )}
                           {(ex.status === 'Draft' || ex.status === 'Published') && (
@@ -466,6 +514,10 @@ export default function ManageExams() {
             ? 'Start Examination (Go LIVE)?'
             : confirmAction?.type === 'end'
             ? 'End Examination?'
+            : confirmAction?.type === 'publish-results'
+            ? 'Publish Results to Students?'
+            : confirmAction?.type === 'hide-results'
+            ? 'Hide Results from Students?'
             : confirmAction?.type === 'delete'
             ? 'Delete Examination?'
             : 'Cancel Examination?'
@@ -477,6 +529,10 @@ export default function ManageExams() {
             ? `Starting "${confirmAction?.exam?.title}" will make the exam LIVE immediately for all authenticated students.`
             : confirmAction?.type === 'end'
             ? `Ending "${confirmAction?.exam?.title}" will close the exam for all candidates.`
+            : confirmAction?.type === 'publish-results'
+            ? `Publish results for "${confirmAction?.exam?.title}"? All students who submitted this exam will be able to view and download their own marks.`
+            : confirmAction?.type === 'hide-results'
+            ? `Hide results for "${confirmAction?.exam?.title}"? Students will no longer see marks or scores until you publish results again.`
             : confirmAction?.type === 'delete'
             ? `Permanently delete "${confirmAction?.exam?.title}" from the database?`
             : `Cancel "${confirmAction?.exam?.title}"?`
@@ -488,12 +544,20 @@ export default function ManageExams() {
             ? 'Start Exam'
             : confirmAction?.type === 'end'
             ? 'End Exam'
+            : confirmAction?.type === 'publish-results'
+            ? 'Publish Results'
+            : confirmAction?.type === 'hide-results'
+            ? 'Hide Results'
             : confirmAction?.type === 'delete'
             ? 'Delete Exam'
             : 'Cancel Exam'
         }
         variant={
-          confirmAction?.type === 'publish' || confirmAction?.type === 'start' ? 'blue' : 'maroon'
+          confirmAction?.type === 'publish' ||
+          confirmAction?.type === 'start' ||
+          confirmAction?.type === 'publish-results'
+            ? 'blue'
+            : 'maroon'
         }
         onCancel={() => setConfirmAction(null)}
         onConfirm={executeConfirmAction}

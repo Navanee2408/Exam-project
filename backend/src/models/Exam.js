@@ -59,6 +59,23 @@ const examSchema = new mongoose.Schema(
       min: 0,
       max: 100,
     },
+    passFailEnabled: {
+      type: Boolean,
+      default: false,
+    },
+    passingMarks: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    resultsPublished: {
+      type: Boolean,
+      default: false,
+    },
+    resultsPublishedAt: {
+      type: Date,
+      default: null,
+    },
     maxTabSwitches: {
       type: Number,
       default: 5,
@@ -126,6 +143,13 @@ examSchema.methods.toSummary = function toSummary() {
     durationMinutes: Number(this.durationMinutes || 0),
     totalMarks: Number(this.totalMarks || 0),
     passPercentage: Number(this.passPercentage || 50),
+    passFailEnabled: Boolean(this.passFailEnabled),
+    passingMarks:
+      this.passFailEnabled && this.passingMarks !== null && this.passingMarks !== undefined
+        ? Number(this.passingMarks)
+        : null,
+    resultsPublished: Boolean(this.resultsPublished),
+    resultsPublishedAt: this.resultsPublishedAt ? this.resultsPublishedAt.toISOString() : null,
     maxTabSwitches: Number(this.maxTabSwitches || 5),
     negativeMarkingEnabled: Boolean(this.negativeMarkingEnabled),
     negativeMarkValue: Number(this.negativeMarkValue || 0),

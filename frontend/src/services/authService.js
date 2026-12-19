@@ -3,19 +3,50 @@ import { validateAdminCredentials } from '../utils/validation.js';
 
 export const GOOGLE_CLIENT_ID = (import.meta.env?.VITE_GOOGLE_CLIENT_ID || '').trim();
 
-function extractApiError(error, fallbackMessage) {
+function createClassifiedAuthError(error, fallbackMessage) {
+  const status = error?.response?.status;
+  const isTimeout =
+    error?.code === 'ECONNABORTED' ||
+    /timeout/i.test(String(error?.message || ''));
+  const isNetwork =
+    !error?.response &&
+    (error?.code === 'ERR_NETWORK' || /network error/i.test(String(error?.message || '')));
+
+  if (isTimeout) {
+    const err = new Error(
+      'The server is taking longer than expected to respond (cold start). Please try again.'
+    );
+    err.errorType = 'TIMEOUT';
+    err.isRetryable = true;
+    return err;
+  }
+
+  if (isNetwork) {
+    const err = new Error(
+      'Unable to reach the examination server. Please check your connection and retry.'
+    );
+    err.errorType = 'NETWORK';
+    err.isRetryable = true;
+    return err;
+  }
+
   const serverMessage = error?.response?.data?.message;
-  if (serverMessage && typeof serverMessage === 'string') {
-    return serverMessage;
-  }
   const validationDetail = error?.response?.data?.details?.[0]?.message;
-  if (validationDetail) {
-    return validationDetail;
+  const message =
+    (serverMessage && typeof serverMessage === 'string' && serverMessage) ||
+    validationDetail ||
+    error?.message ||
+    fallbackMessage;
+
+  const err = new Error(message);
+  if (status >= 500 || status === 429) {
+    err.errorType = 'SERVER';
+    err.isRetryable = true;
+  } else {
+    err.errorType = 'CREDENTIALS';
+    err.isRetryable = false;
   }
-  if (error?.message) {
-    return error.message;
-  }
-  return fallbackMessage;
+  return err;
 }
 
 /**
@@ -43,8 +74,9 @@ export const authService = {
         token: data.token,
       };
     } catch (error) {
-      throw new Error(
-        extractApiError(error, 'Unable to verify Google account with the examination server.')
+      throw createClassifiedAuthError(
+        error,
+        'Unable to verify Google account with the examination server.'
       );
     }
   },
@@ -75,7 +107,7 @@ export const authService = {
         token: data.token,
       };
     } catch (error) {
-      throw new Error(extractApiError(error, 'Invalid administrator email or password.'));
+      throw createClassifiedAuthError(error, 'Invalid administrator email or password.');
     }
   },
 

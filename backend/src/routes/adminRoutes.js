@@ -4,6 +4,7 @@ import { authenticate, authorizeRole } from '../middleware/authMiddleware.js';
 import { validateRequest } from '../middleware/validateRequest.js';
 import {
   changeAdminPasswordSchema,
+  publishResultsSchema,
   reattemptDecisionSchema,
   syncExamSchema,
   updateAdminProfileSchema,
@@ -42,6 +43,11 @@ export function createAdminRouter({
   // Exam CRUD, Sync, Results & Live Participation Monitoring
   router.get('/exams', controller.getExams);
   router.post('/exams/sync', validateRequest(syncExamSchema), controller.syncExam);
+  router.patch(
+    '/exams/:examId/results-publication',
+    validateRequest(publishResultsSchema),
+    controller.setExamResultsPublication
+  );
   router.delete('/exams/:examId', controller.deleteExam);
   router.get('/results', controller.getResults);
   router.get('/results/exams/:examId', (req, res, next) => {

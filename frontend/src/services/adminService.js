@@ -69,6 +69,14 @@ export const adminService = {
     return res.data.exam;
   },
 
+  async setExamResultsPublication(examId, resultsPublished) {
+    const res = await apiClient.patch(
+      `/admin/exams/${encodeURIComponent(examId)}/results-publication`,
+      { resultsPublished }
+    );
+    return res.data;
+  },
+
   async deleteExam(examId) {
     const res = await apiClient.delete(`/admin/exams/${encodeURIComponent(examId)}`);
     return res.data;

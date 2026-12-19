@@ -96,6 +96,7 @@ export function mergeResultsWithBackend({
   backendResults = [],
   localResults = [],
   registerDirectory = null,
+  examsList = [],
 } = {}) {
   const merged = [];
   const usedLocalIndices = new Set();
@@ -123,8 +124,40 @@ export function mergeResultsWithBackend({
     if (matchedIdx >= 0) usedLocalIndices.add(matchedIdx);
 
     const enrichedFromDirectory = resolveResultRegisterNumber(bRes, registerDirectory);
+    const matchedExam = examsList.find((ex) => matchesExamIdentifier(bRes, ex.id, [ex]));
+    const examHidesResults = matchedExam ? matchedExam.resultsPublished === false : false;
 
-    if (!bRes.hasEvaluatedScore && matchedLocal) {
+    // If either authoritative exam state or backend result marks results hidden,
+    // strip all marks/status and NEVER restore from localResults.
+    if (bRes.resultsPublished === false || examHidesResults) {
+      merged.push({
+        id: matchedLocal?.id || enrichedFromDirectory.id,
+        backendAttemptId: enrichedFromDirectory.backendAttemptId || null,
+        attemptId: enrichedFromDirectory.attemptId || null,
+        attemptNumber: enrichedFromDirectory.attemptNumber || 1,
+        studentId: enrichedFromDirectory.studentId,
+        studentName: enrichedFromDirectory.studentName,
+        registerNumber: formatRegisterNumber(enrichedFromDirectory.registerNumber),
+        email: enrichedFromDirectory.email,
+        examId: enrichedFromDirectory.examId,
+        examMongoId: enrichedFromDirectory.examMongoId,
+        examExternalId: enrichedFromDirectory.examExternalId,
+        examCode: enrichedFromDirectory.examCode || matchedExam?.code || '',
+        examTitle: enrichedFromDirectory.examTitle,
+        subject: enrichedFromDirectory.subject,
+        examDate: enrichedFromDirectory.examDate || '',
+        attemptStatus: enrichedFromDirectory.attemptStatus || 'SUBMITTED',
+        submittedAt: enrichedFromDirectory.submittedAt,
+        resultsPublished: false,
+        passFailEnabled: Boolean(
+          matchedExam ? matchedExam.passFailEnabled : enrichedFromDirectory.passFailEnabled
+        ),
+        statusMessage:
+          enrichedFromDirectory.statusMessage ||
+          'Your examination has been submitted successfully. Results will be announced by the examination administrator.',
+        _fromBackend: true,
+      });
+    } else if (!bRes.hasEvaluatedScore && matchedLocal) {
       merged.push({
         ...enrichedFromDirectory,
         correctAnswers: matchedLocal.correctAnswers,
@@ -133,14 +166,27 @@ export function mergeResultsWithBackend({
         obtainedMarks: matchedLocal.obtainedMarks,
         maxMarks: matchedLocal.maxMarks,
         percentage: matchedLocal.percentage,
-        passed: matchedLocal.passed,
+        passFailEnabled:
+          typeof bRes.passFailEnabled === 'boolean'
+            ? bRes.passFailEnabled
+            : Boolean(matchedLocal.passFailEnabled),
+        passingMarks:
+          bRes.passingMarks !== undefined ? bRes.passingMarks : matchedLocal.passingMarks ?? null,
+        passed:
+          (typeof bRes.passFailEnabled === 'boolean'
+            ? bRes.passFailEnabled
+            : Boolean(matchedLocal.passFailEnabled))
+            ? matchedLocal.passed
+            : null,
         hasEvaluatedScore: true,
         id: matchedLocal.id || enrichedFromDirectory.id,
+        _fromBackend: true,
       });
     } else {
       merged.push({
         ...enrichedFromDirectory,
         registerNumber: formatRegisterNumber(enrichedFromDirectory.registerNumber),
+        _fromBackend: true,
       });
     }
   });
@@ -148,7 +194,10 @@ export function mergeResultsWithBackend({
   // Include any local-only results that don't yet have a backend attempt row
   localResults.forEach((lRes, idx) => {
     if (!usedLocalIndices.has(idx)) {
-      merged.push(resolveResultRegisterNumber(lRes, registerDirectory));
+      merged.push({
+        ...resolveResultRegisterNumber(lRes, registerDirectory),
+        _fromBackend: false,
+      });
     }
   });
 

@@ -17,6 +17,7 @@ import {
   getAttemptDetailsById,
   getExamParticipationOverview,
   listAdminExams,
+  setExamResultsPublication,
 } from '../services/monitoringService.js';
 
 export function createAdminController({
@@ -30,6 +31,7 @@ export function createAdminController({
   listExamsFn = listAdminExams,
   syncExamFn = findOrCreateExamByRef,
   deleteExamFn = deleteAdminExam,
+  setResultsPublicationFn = setExamResultsPublication,
   getMonitoringFn = getExamParticipationOverview,
   getResultsFn = getAdminExamResults,
   getAttemptDetailFn = getAttemptDetailsById,
@@ -143,6 +145,24 @@ export function createAdminController({
         return res.status(200).json({
           success: true,
           message: 'Examination deleted successfully.',
+          exam,
+        });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async setExamResultsPublication(req, res, next) {
+      try {
+        const exam = await setResultsPublicationFn(
+          req.params.examId,
+          req.body.resultsPublished
+        );
+        return res.status(200).json({
+          success: true,
+          message: exam.resultsPublished
+            ? 'Results published to students.'
+            : 'Results hidden from students.',
           exam,
         });
       } catch (err) {

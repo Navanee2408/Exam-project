@@ -42,6 +42,10 @@ const STATUS_STYLES = {
   PASS: 'bg-emerald-50 text-tce-green border-emerald-200',
   Fail: 'bg-tce-maroon-tint text-tce-maroon border-red-200',
   FAIL: 'bg-tce-maroon-tint text-tce-maroon border-red-200',
+  'Results Published': 'bg-emerald-50 text-tce-green border-emerald-200 font-semibold',
+  'Results Hidden': 'bg-amber-50 text-amber-800 border-amber-200',
+  'Awaiting Results': 'bg-tce-blue-tint text-tce-blue border-blue-200',
+  'Not Evaluated': 'bg-gray-100 text-gray-600 border-gray-200',
 };
 
 const DOT_COLORS = {

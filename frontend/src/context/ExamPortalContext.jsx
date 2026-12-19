@@ -81,7 +81,44 @@ function loadPersisted(key, fallback) {
   }
 }
 
+export function stripUnpublishedResultFields(resultRow) {
+  if (!resultRow || typeof resultRow !== 'object') return resultRow;
+  return {
+    id: resultRow.id,
+    attemptId: resultRow.attemptId || null,
+    backendAttemptId: resultRow.backendAttemptId || null,
+    attemptNumber: resultRow.attemptNumber || 1,
+    studentId: resultRow.studentId,
+    studentName: resultRow.studentName,
+    registerNumber: resultRow.registerNumber,
+    email: resultRow.email,
+    examId: resultRow.examId,
+    examMongoId: resultRow.examMongoId,
+    examExternalId: resultRow.examExternalId,
+    examCode: resultRow.examCode || '',
+    examTitle: resultRow.examTitle,
+    subject: resultRow.subject,
+    examDate: resultRow.examDate || '',
+    resultsPublished: false,
+    passFailEnabled: Boolean(resultRow.passFailEnabled),
+    attemptStatus: resultRow.attemptStatus || 'SUBMITTED',
+    submittedAt: resultRow.submittedAt,
+    tabSwitchCount: resultRow.tabSwitchCount || 0,
+    fullscreenExitCount: resultRow.fullscreenExitCount || 0,
+    statusMessage:
+      resultRow.statusMessage ||
+      'Your examination has been submitted successfully. Results will be announced by the examination administrator.',
+  };
+}
+
+function sanitizeResultsForPersistence(resultsList) {
+  if (!Array.isArray(resultsList)) return [];
+  if (USE_MOCK_API) return resultsList;
+  return resultsList.map((r) => (r?.resultsPublished === true ? r : stripUnpublishedResultFields(r)));
+}
+
 function buildExamSyncPayload(exam, questionCountOverride = null) {
+  const passFailEnabled = Boolean(exam.passFailEnabled);
   return {
     externalId: exam.id || exam.externalId,
     code: exam.code || '',
@@ -94,6 +131,12 @@ function buildExamSyncPayload(exam, questionCountOverride = null) {
     durationMinutes: Number(exam.durationMinutes || 45),
     totalMarks: Number(exam.totalMarks || 0),
     passPercentage: Number(exam.passPercentage || 50),
+    passFailEnabled,
+    passingMarks:
+      passFailEnabled && exam.passingMarks !== null && exam.passingMarks !== undefined && exam.passingMarks !== ''
+        ? Number(exam.passingMarks)
+        : null,
+    resultsPublished: Boolean(exam.resultsPublished),
     maxTabSwitches: Number(exam.maxTabSwitches || 5),
     negativeMarkingEnabled: Boolean(exam.negativeMarkingEnabled),
     negativeMarkValue: Number(exam.negativeMarkValue || 0),
@@ -124,7 +167,9 @@ export function ExamPortalProvider({ children }) {
   const [questions, setQuestions] = useState(() => loadPersisted('questions', INITIAL_QUESTIONS));
   const [students, setStudents] = useState(() => loadPersisted('students', INITIAL_STUDENTS));
   const [attempts, setAttempts] = useState(() => loadPersisted('attempts', INITIAL_ATTEMPTS));
-  const [results, setResults] = useState(() => loadPersisted('results', INITIAL_RESULTS));
+  const [results, setResults] = useState(() =>
+    sanitizeResultsForPersistence(loadPersisted('results', INITIAL_RESULTS))
+  );
   const [settings, setSettings] = useState(() => loadPersisted('settings', INITIAL_SETTINGS));
   const [adminAlerts, setAdminAlerts] = useState(() => loadPersisted('adminAlerts', []));
 
@@ -153,6 +198,22 @@ export function ExamPortalProvider({ children }) {
       const normalized = Array.isArray(serverExams) ? serverExams : [];
       // Strictly replace frontend exam state with MongoDB response (never merge localStorage)
       setExams(normalized);
+      // Reconcile local results with authoritative server publication state
+      setResults((prev) =>
+        prev.map((r) => {
+          const matchedExam = normalized.find(
+            (ex) =>
+              String(ex.id) === String(r.examId) ||
+              String(ex.externalId || '') === String(r.examId) ||
+              String(ex.mongoId || '') === String(r.examId)
+          );
+          if (!matchedExam) return r;
+          if (!matchedExam.resultsPublished) {
+            return stripUnpublishedResultFields(r);
+          }
+          return { ...r, resultsPublished: true };
+        })
+      );
       return normalized;
     } catch (err) {
       const msg =
@@ -187,7 +248,10 @@ export function ExamPortalProvider({ children }) {
       localStorage.setItem(`${STORAGE_PREFIX}questions`, JSON.stringify(questions));
       localStorage.setItem(`${STORAGE_PREFIX}students`, JSON.stringify(students));
       localStorage.setItem(`${STORAGE_PREFIX}attempts`, JSON.stringify(attempts));
-      localStorage.setItem(`${STORAGE_PREFIX}results`, JSON.stringify(results));
+      localStorage.setItem(
+        `${STORAGE_PREFIX}results`,
+        JSON.stringify(sanitizeResultsForPersistence(results))
+      );
       localStorage.setItem(`${STORAGE_PREFIX}settings`, JSON.stringify(settings));
       localStorage.setItem(`${STORAGE_PREFIX}adminAlerts`, JSON.stringify(adminAlerts));
     } catch {
@@ -371,6 +435,58 @@ export function ExamPortalProvider({ children }) {
             });
             refreshExams();
           });
+      }
+    },
+    [authRole, addToast, refreshExams]
+  );
+
+  const setExamResultsPublication = useCallback(
+    async (examId, resultsPublished) => {
+      const nextPublished = Boolean(resultsPublished);
+      setExams((prev) =>
+        prev.map((ex) =>
+          ex.id === examId
+            ? {
+                ...ex,
+                resultsPublished: nextPublished,
+                resultsPublishedAt: nextPublished ? new Date().toISOString() : null,
+              }
+            : ex
+        )
+      );
+      setResults((prev) =>
+        prev.map((r) => {
+          if (r.examId !== examId) return r;
+          if (!nextPublished) {
+            return stripUnpublishedResultFields(r);
+          }
+          return { ...r, resultsPublished: true };
+        })
+      );
+
+      if (!USE_MOCK_API && authRole === 'ADMIN') {
+        try {
+          const data = await adminService.setExamResultsPublication(examId, nextPublished);
+          if (data?.exam) {
+            setExams((prev) =>
+              prev.map((ex) => (ex.id === examId ? { ...ex, ...data.exam } : ex))
+            );
+          }
+          setExamsSyncError('');
+        } catch (err) {
+          const msg =
+            err?.response?.data?.message ||
+            err?.message ||
+            'Failed to update result publication setting.';
+          setExamsSyncError(msg);
+          addToast({
+            title: 'Publication Update Failed',
+            message: msg,
+            type: 'error',
+          });
+          refreshExams();
+          throw err;
+        }
       }
     },
     [authRole, addToast, refreshExams]
@@ -700,7 +816,7 @@ export function ExamPortalProvider({ children }) {
       );
 
       const displayRegNo = (student.registerNumber || '').trim() || 'Not Provided';
-      const newResult = {
+      const fullResult = {
         id: `RES-2026-${Date.now().toString().slice(-4)}-${Math.floor(10 + Math.random() * 89)}`,
         attemptId,
         backendAttemptId: backendAttemptId || null,
@@ -712,11 +828,17 @@ export function ExamPortalProvider({ children }) {
         examId: exam.id,
         examTitle: exam.title,
         subject: exam.subject,
+        resultsPublished: Boolean(exam.resultsPublished),
         ...evaluation,
         submittedAt: nowIso,
         tabSwitchCount: finalTabCount,
         fullscreenExitCount: finalFsCount,
       };
+
+      const newResult =
+        !USE_MOCK_API && !exam?.resultsPublished
+          ? stripUnpublishedResultFields(fullResult)
+          : fullResult;
 
       setResults((prev) => {
         // Idempotent guard: prevent duplicate result rows for the same attemptId
@@ -869,6 +991,7 @@ export function ExamPortalProvider({ children }) {
         endExam,
         cancelExam,
         deleteExam,
+        setExamResultsPublication,
         addQuestion,
         updateQuestion,
         deleteQuestion,

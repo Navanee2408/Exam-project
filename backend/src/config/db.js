@@ -4,6 +4,7 @@ import { env } from './env.js';
 import { logger } from './logger.js';
 
 let listenersAttached = false;
+let inFlightConnection = null;
 
 export function redactMongoUri(uri) {
   if (!uri || typeof uri !== 'string') return '';
@@ -189,6 +190,21 @@ export async function connectDB() {
     return { connected: false, reason: 'MONGODB_URI_MISSING' };
   }
 
+  // Reuse an active connection without reconnecting
+  if (mongoose.connection.readyState === 1) {
+    return {
+      connected: true,
+      host: mongoose.connection.host,
+      dbName: mongoose.connection.name,
+      reused: true,
+    };
+  }
+
+  // Deduplicate concurrent connection attempts
+  if (inFlightConnection) {
+    return inFlightConnection;
+  }
+
   const uriCheck = validateMongoUriFormat(env.mongodbUri);
   if (!uriCheck.valid) {
     logger.error(
@@ -202,69 +218,95 @@ export async function connectDB() {
 
   const connectOptions = {
     serverSelectionTimeoutMS: 10000,
+    connectTimeoutMS: 10000,
+    socketTimeoutMS: 45000,
+    maxPoolSize: 10,
+    minPoolSize: 1,
     family: 4,
   };
 
-  try {
-    const conn = await mongoose.connect(env.mongodbUri, connectOptions);
-    logger.info(
-      { host: conn.connection.host, dbName: conn.connection.name },
-      'MongoDB connected successfully'
-    );
-    return { connected: true, host: conn.connection.host, dbName: conn.connection.name };
-  } catch (error) {
-    if (uriCheck.isSrv && isSrvDnsFailure(error)) {
-      logger.warn(
-        {
-          code: error?.code,
-          srvHost: uriCheck.host,
-        },
-        'SRV DNS lookup failed on local resolver; attempting direct Atlas seedlist resolution'
+  inFlightConnection = (async () => {
+    try {
+      const conn = await mongoose.connect(env.mongodbUri, connectOptions);
+      logger.info(
+        { host: conn.connection.host, dbName: conn.connection.name },
+        'MongoDB connected successfully'
       );
-
-      try {
-        const { srvRecords, txtString } = await resolveAtlasSrvAndTxt(uriCheck.host);
-        const directUri = buildDirectSeedlistUri(env.mongodbUri, srvRecords, txtString);
-        const conn = await mongoose.connect(directUri, connectOptions);
-        logger.info(
+      return { connected: true, host: conn.connection.host, dbName: conn.connection.name };
+    } catch (error) {
+      if (uriCheck.isSrv && isSrvDnsFailure(error)) {
+        logger.warn(
           {
+            code: error?.code,
+            srvHost: uriCheck.host,
+          },
+          'SRV DNS lookup failed on local resolver; attempting direct Atlas seedlist resolution'
+        );
+
+        try {
+          const { srvRecords, txtString } = await resolveAtlasSrvAndTxt(uriCheck.host);
+          const directUri = buildDirectSeedlistUri(env.mongodbUri, srvRecords, txtString);
+          const conn = await mongoose.connect(directUri, connectOptions);
+          logger.info(
+            {
+              host: conn.connection.host,
+              dbName: conn.connection.name,
+              via: 'srv-fallback',
+            },
+            'MongoDB connected successfully'
+          );
+          return {
+            connected: true,
             host: conn.connection.host,
             dbName: conn.connection.name,
             via: 'srv-fallback',
-          },
-          'MongoDB connected successfully'
-        );
-        return {
-          connected: true,
-          host: conn.connection.host,
-          dbName: conn.connection.name,
-          via: 'srv-fallback',
-        };
-      } catch (fallbackError) {
-        logger.error(
-          {
-            code: fallbackError?.code,
-            name: fallbackError?.name,
-            message: sanitizeMongoErrorMessage(fallbackError?.message),
-            host: uriCheck.host,
-          },
-          'MongoDB connection failed after SRV fallback'
-        );
-        throw fallbackError;
+          };
+        } catch (fallbackError) {
+          logger.error(
+            {
+              code: fallbackError?.code,
+              name: fallbackError?.name,
+              message: sanitizeMongoErrorMessage(fallbackError?.message),
+              host: uriCheck.host,
+            },
+            'MongoDB connection failed after SRV fallback'
+          );
+          throw fallbackError;
+        }
       }
-    }
 
-    logger.error(
-      {
-        code: error?.code,
-        name: error?.name,
-        message: sanitizeMongoErrorMessage(error?.message),
-        host: uriCheck.host,
-      },
-      'MongoDB connection failed'
-    );
-    throw error;
+      logger.error(
+        {
+          code: error?.code,
+          name: error?.name,
+          message: sanitizeMongoErrorMessage(error?.message),
+          host: uriCheck.host,
+        },
+        'MongoDB connection failed'
+      );
+      throw error;
+    } finally {
+      inFlightConnection = null;
+    }
+  })();
+
+  return inFlightConnection;
+}
+
+export async function ensureDatabaseConnected() {
+  if (mongoose.connection.readyState === 1) {
+    return true;
   }
+  const result = await connectDB();
+  return Boolean(result?.connected);
+}
+
+export async function disconnectDB() {
+  if (mongoose.connection.readyState === 0) {
+    return false;
+  }
+  await mongoose.connection.close();
+  return true;
 }
 
 export function getDatabaseStatus() {

@@ -151,7 +151,7 @@ export default function ExamInterface() {
       });
 
       // Persist submission & evaluation metrics to MongoDB backend attempt record
-      await examService.submitExamAttempt(exam.id, {
+      const submitResponse = await examService.submitExamAttempt(exam.id, {
         attemptId: resolvedAttemptId,
         backendAttemptId: backendAttemptIdRef.current,
         studentId: user.id,
@@ -188,9 +188,15 @@ export default function ExamInterface() {
         isTermination: false,
       });
 
+      const resultsPublished = Boolean(
+        submitResponse?.attempt?.resultsPublished ?? exam.resultsPublished
+      );
+
       addToast({
         title: 'Examination Submitted',
-        message: 'Your answers have been saved and evaluated.',
+        message: resultsPublished
+          ? 'Your examination has been submitted and evaluated.'
+          : 'Your examination has been submitted successfully. Results will be announced by the examination administrator.',
         type: 'success',
         dedupKey: `submit-${resolvedAttemptId}`,
       });
@@ -226,6 +232,12 @@ export default function ExamInterface() {
       }
 
       sessionStorage.removeItem(`tce_verified_exam_${user.id}_${exam.id}`);
+      const termEvaluation = computeAttemptEvaluation({
+        exam,
+        answers: answersRef.current,
+        isTermination: true,
+        terminationReason: reason,
+      });
       const createdResult = finalizeAttempt({
         attemptId: resolvedAttemptId,
         backendAttemptId: backendAttemptIdRef.current,
@@ -249,13 +261,13 @@ export default function ExamInterface() {
             answeredQuestionCount: answeredCount,
             totalQuestionCount: questions.length,
             resultRefId: createdResult.id,
-            correctAnswers: createdResult.correctAnswers,
-            wrongAnswers: createdResult.wrongAnswers,
-            unansweredQuestions: createdResult.unansweredQuestions,
-            obtainedMarks: createdResult.obtainedMarks,
-            maxMarks: createdResult.maxMarks,
-            percentage: createdResult.percentage,
-            passed: createdResult.passed,
+            correctAnswers: termEvaluation.correctAnswers,
+            wrongAnswers: termEvaluation.wrongAnswers,
+            unansweredQuestions: termEvaluation.unansweredQuestions,
+            obtainedMarks: termEvaluation.obtainedMarks,
+            maxMarks: termEvaluation.maxMarks,
+            percentage: termEvaluation.percentage,
+            passed: termEvaluation.passed,
             attemptStatus: 'TERMINATED',
             isTermination: true,
             terminationReason: reason,
@@ -271,7 +283,15 @@ export default function ExamInterface() {
         tabSwitchCount,
       });
     },
-    [user, exam, activeAttemptId, questions.length, beginOrResumeAttempt, finalizeAttempt]
+    [
+      user,
+      exam,
+      activeAttemptId,
+      questions.length,
+      beginOrResumeAttempt,
+      computeAttemptEvaluation,
+      finalizeAttempt,
+    ]
   );
 
   const { secondsLeft, isCritical, isUrgent } = useCountdownTimer({

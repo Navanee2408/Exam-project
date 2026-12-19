@@ -1,4 +1,6 @@
 import bcrypt from 'bcryptjs';
+import mongoose from 'mongoose';
+import { ensureDatabaseConnected } from '../config/db.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
 import { User } from '../models/User.js';
@@ -121,8 +123,10 @@ export async function loginAdmin(
     userModel = User,
     comparePasswordFn = bcrypt.compare,
     signTokenFn = signAuthToken,
+    ensureDbFn = ensureDatabaseConnected,
   } = {}
 ) {
+  const startedAtMs = Date.now();
   const normalizedEmail = String(email || '').trim().toLowerCase();
   const rawPassword = String(password || '');
 
@@ -130,22 +134,67 @@ export async function loginAdmin(
     throw new ApiError(400, 'Administrator email and password are required.');
   }
 
+  let dbConnectMs = 0;
+  if (userModel === User && mongoose.connection.readyState !== 1 && env.mongodbUri) {
+    const dbStart = Date.now();
+    try {
+      await ensureDbFn();
+    } catch {
+      logger.warn(
+        { event: 'admin_login', outcome: 'db_unavailable', durationMs: Date.now() - startedAtMs },
+        'Admin login failed: database unavailable'
+      );
+      throw new ApiError(503, 'Database service is temporarily unavailable. Please retry.');
+    }
+    dbConnectMs = Date.now() - dbStart;
+  }
+
+  const queryStart = Date.now();
   const adminQuery = userModel.findOne({ email: normalizedEmail, role: 'ADMIN' });
   const admin =
     adminQuery && typeof adminQuery.select === 'function'
       ? await adminQuery.select('+passwordHash')
       : await adminQuery;
+  const dbQueryMs = Date.now() - queryStart;
 
   if (!admin || !admin.passwordHash) {
+    logger.warn(
+      {
+        event: 'admin_login',
+        outcome: 'invalid_credentials',
+        dbConnectMs,
+        dbQueryMs,
+        durationMs: Date.now() - startedAtMs,
+      },
+      'Admin login rejected: account not found or password unset'
+    );
     throw new ApiError(401, 'Invalid administrator email or password.');
   }
 
   if (!admin.active) {
+    logger.warn(
+      { event: 'admin_login', outcome: 'disabled', durationMs: Date.now() - startedAtMs },
+      'Admin login rejected: account disabled'
+    );
     throw new ApiError(403, 'Administrator account is disabled.');
   }
 
+  const bcryptStart = Date.now();
   const passwordValid = await comparePasswordFn(rawPassword, admin.passwordHash);
+  const bcryptMs = Date.now() - bcryptStart;
+
   if (!passwordValid) {
+    logger.warn(
+      {
+        event: 'admin_login',
+        outcome: 'invalid_password',
+        dbConnectMs,
+        dbQueryMs,
+        bcryptMs,
+        durationMs: Date.now() - startedAtMs,
+      },
+      'Admin login rejected: invalid password'
+    );
     throw new ApiError(401, 'Invalid administrator email or password.');
   }
 
@@ -162,6 +211,18 @@ export async function loginAdmin(
     email: admin.email,
     role: 'ADMIN',
   });
+
+  logger.info(
+    {
+      event: 'admin_login',
+      outcome: 'success',
+      dbConnectMs,
+      dbQueryMs,
+      bcryptMs,
+      durationMs: Date.now() - startedAtMs,
+    },
+    'Admin login succeeded'
+  );
 
   return {
     success: true,

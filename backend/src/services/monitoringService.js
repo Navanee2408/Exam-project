@@ -43,6 +43,25 @@ function serializeAttemptRow(attempt) {
   };
 }
 
+export async function findExistingExamByRef(examRef, { examModel = Exam } = {}) {
+  const refStr = String(examRef || '').trim();
+  if (!refStr) {
+    throw new ApiError(400, 'Exam ID is required.');
+  }
+
+  let exam = null;
+  if (mongoose.Types.ObjectId.isValid(refStr)) {
+    exam = await examModel.findById(refStr);
+  }
+  if (!exam) {
+    exam = await examModel.findOne({ externalId: refStr });
+  }
+  if (!exam) {
+    throw new ApiError(404, 'Examination record not found.');
+  }
+  return exam;
+}
+
 export async function findOrCreateExamByRef(
   examRef,
   examSnapshot = {},
@@ -74,6 +93,25 @@ export async function findOrCreateExamByRef(
     if (typeof examSnapshot.negativeMarkingEnabled === 'boolean') {
       exam.negativeMarkingEnabled = examSnapshot.negativeMarkingEnabled;
     }
+    if (typeof examSnapshot.passFailEnabled === 'boolean') {
+      exam.passFailEnabled = examSnapshot.passFailEnabled;
+      if (!examSnapshot.passFailEnabled) {
+        exam.passingMarks = null;
+      }
+    }
+    if (
+      exam.passFailEnabled &&
+      typeof examSnapshot.passingMarks === 'number' &&
+      !Number.isNaN(examSnapshot.passingMarks)
+    ) {
+      exam.passingMarks = examSnapshot.passingMarks;
+    }
+    if (typeof examSnapshot.resultsPublished === 'boolean') {
+      exam.resultsPublished = examSnapshot.resultsPublished;
+      exam.resultsPublishedAt = examSnapshot.resultsPublished
+        ? exam.resultsPublishedAt || new Date()
+        : null;
+    }
     if (Array.isArray(examSnapshot.questionIds)) {
       exam.questionIds = examSnapshot.questionIds;
     }
@@ -93,6 +131,15 @@ export async function findOrCreateExamByRef(
     throw new ApiError(404, 'Examination record not found.');
   }
 
+  const passFailEnabled = Boolean(examSnapshot.passFailEnabled);
+  const passingMarks =
+    passFailEnabled &&
+    typeof examSnapshot.passingMarks === 'number' &&
+    !Number.isNaN(examSnapshot.passingMarks)
+      ? Number(examSnapshot.passingMarks)
+      : null;
+  const resultsPublished = Boolean(examSnapshot.resultsPublished);
+
   exam = await examModel.create({
     externalId: refStr || undefined,
     code: examSnapshot.code || '',
@@ -105,6 +152,10 @@ export async function findOrCreateExamByRef(
     durationMinutes: Number(examSnapshot.durationMinutes || 45),
     totalMarks: Number(examSnapshot.totalMarks || 0),
     passPercentage: Number(examSnapshot.passPercentage || 50),
+    passFailEnabled,
+    passingMarks,
+    resultsPublished,
+    resultsPublishedAt: resultsPublished ? new Date() : null,
     maxTabSwitches: Number(examSnapshot.maxTabSwitches || 5),
     negativeMarkingEnabled: Boolean(examSnapshot.negativeMarkingEnabled),
     negativeMarkValue: Number(examSnapshot.negativeMarkValue || 0),
@@ -125,6 +176,7 @@ function serializeExamSummary(ex) {
   }
   const mongoId = String(ex._id || ex.id);
   const externalId = ex.externalId || mongoId;
+  const passFailEnabled = Boolean(ex.passFailEnabled);
   return {
     id: externalId,
     mongoId,
@@ -139,6 +191,13 @@ function serializeExamSummary(ex) {
     durationMinutes: Number(ex.durationMinutes || 0),
     totalMarks: Number(ex.totalMarks || 0),
     passPercentage: Number(ex.passPercentage || 50),
+    passFailEnabled,
+    passingMarks:
+      passFailEnabled && ex.passingMarks !== null && ex.passingMarks !== undefined
+        ? Number(ex.passingMarks)
+        : null,
+    resultsPublished: Boolean(ex.resultsPublished),
+    resultsPublishedAt: ex.resultsPublishedAt ? new Date(ex.resultsPublishedAt).toISOString() : null,
     maxTabSwitches: Number(ex.maxTabSwitches || 5),
     negativeMarkingEnabled: Boolean(ex.negativeMarkingEnabled),
     negativeMarkValue: Number(ex.negativeMarkValue || 0),
@@ -149,6 +208,29 @@ function serializeExamSummary(ex) {
     endedAt: ex.endedAt ? new Date(ex.endedAt).toISOString() : null,
     createdAt: ex.createdAt ? new Date(ex.createdAt).toISOString() : null,
   };
+}
+
+export async function setExamResultsPublication(
+  examRef,
+  resultsPublished,
+  { examModel = Exam } = {}
+) {
+  const refStr = String(examRef || '').trim();
+  const filter = mongoose.Types.ObjectId.isValid(refStr)
+    ? { $or: [{ _id: refStr }, { externalId: refStr }] }
+    : { externalId: refStr };
+
+  const exam = await examModel.findOne(filter);
+  if (!exam) {
+    throw new ApiError(404, 'Examination record not found.');
+  }
+
+  exam.resultsPublished = Boolean(resultsPublished);
+  exam.resultsPublishedAt = exam.resultsPublished ? exam.resultsPublishedAt || new Date() : null;
+  if (typeof exam.save === 'function') {
+    await exam.save();
+  }
+  return serializeExamSummary(exam);
 }
 
 export async function listAdminExams({ examModel = Exam } = {}) {
@@ -353,8 +435,10 @@ export async function startStudentAttempt(
   { studentId, examId, examSnapshot = {} },
   { examModel = Exam, attemptModel = ExamAttempt, io = null } = {}
 ) {
-  const exam = await findOrCreateExamByRef(examId, examSnapshot, { examModel });
-  const totalQ = Number(examSnapshot.totalQuestions || exam.totalQuestions || 0);
+  // Security: STUDENT requests must only look up an existing Exam document;
+  // never create or mutate Exam fields using client-supplied examSnapshot.
+  const exam = await findExistingExamByRef(examId, { examModel });
+  const totalQ = Number(exam.totalQuestions || examSnapshot?.totalQuestions || 0);
 
   const existing = await attemptModel
     .find({ studentId, examId: exam._id })
@@ -550,6 +634,35 @@ export async function recordStudentAttemptEvent(
   return row;
 }
 
+function computePassFailStatus({ exam, obtainedMarks, attemptStatus }) {
+  const passFailEnabled = Boolean(exam?.passFailEnabled);
+  if (!passFailEnabled) {
+    return {
+      passFailEnabled: false,
+      passingMarks: null,
+      passed: null,
+    };
+  }
+
+  const passingMarks =
+    exam?.passingMarks !== null && exam?.passingMarks !== undefined
+      ? Number(exam.passingMarks)
+      : 0;
+
+  if (attemptStatus === 'TERMINATED') {
+    return { passFailEnabled: true, passingMarks, passed: false };
+  }
+  if (obtainedMarks === null || obtainedMarks === undefined) {
+    return { passFailEnabled: true, passingMarks, passed: null };
+  }
+
+  return {
+    passFailEnabled: true,
+    passingMarks,
+    passed: Number(obtainedMarks) >= passingMarks,
+  };
+}
+
 export async function submitStudentAttempt(
   {
     studentId,
@@ -570,7 +683,7 @@ export async function submitStudentAttempt(
     tabSwitchCount,
     fullscreenExitCount,
   },
-  { attemptModel = ExamAttempt, io = null } = {}
+  { attemptModel = ExamAttempt, examModel = Exam, io = null } = {}
 ) {
   if (!mongoose.Types.ObjectId.isValid(attemptId)) {
     throw new ApiError(400, 'Invalid attempt identifier.');
@@ -581,7 +694,20 @@ export async function submitStudentAttempt(
     throw new ApiError(404, 'Attempt not found.');
   }
 
-  const applyEvaluationIfMissing = () => {
+  const examDoc = examModel?.findById ? await examModel.findById(attempt.examId) : null;
+
+  const resolveAuthoritativePassed = (resolvedMarks, resolvedAttemptStatus) => {
+    if (!examDoc) {
+      return typeof passed === 'boolean' ? passed : null;
+    }
+    return computePassFailStatus({
+      exam: examDoc,
+      obtainedMarks: resolvedMarks,
+      attemptStatus: resolvedAttemptStatus,
+    }).passed;
+  };
+
+  const applyEvaluationIfMissing = (resolvedAttemptStatus) => {
     if (attempt.obtainedMarks === null || attempt.obtainedMarks === undefined) {
       if (typeof resultRefId === 'string' && resultRefId.trim()) {
         attempt.resultRefId = resultRefId.trim();
@@ -594,38 +720,56 @@ export async function submitStudentAttempt(
       if (typeof obtainedMarks === 'number') attempt.obtainedMarks = obtainedMarks;
       if (typeof maxMarks === 'number') attempt.maxMarks = maxMarks;
       if (typeof percentage === 'number') attempt.percentage = percentage;
-      if (typeof passed === 'boolean') attempt.passed = passed;
+      attempt.passed = resolveAuthoritativePassed(
+        typeof obtainedMarks === 'number' ? obtainedMarks : attempt.obtainedMarks,
+        resolvedAttemptStatus
+      );
       if (attemptStatus) attempt.attemptResultStatus = attemptStatus;
     }
   };
 
+  const buildSafeSubmissionAck = (populatedRow, examMeta) => {
+    const published = Boolean(examMeta?.resultsPublished);
+    return {
+      ...serializeAttemptRow(populatedRow),
+      resultsPublished: published,
+      submissionMessage: published
+        ? 'Your examination has been submitted and evaluated.'
+        : 'Your examination has been submitted successfully. Results will be announced by the examination administrator.',
+    };
+  };
+
   if (attempt.status === 'Submitted' || (attempt.status === 'Terminated' && !isTermination)) {
-    if (attempt.status === 'Terminated' && attempt.obtainedMarks === null && typeof obtainedMarks === 'number') {
-      applyEvaluationIfMissing();
-      await attempt.save();
-    } else if (attempt.status === 'Submitted' && attempt.obtainedMarks === null && typeof obtainedMarks === 'number') {
-      applyEvaluationIfMissing();
+    const existingStatus = attempt.status === 'Terminated' ? 'TERMINATED' : attemptStatus || 'SUBMITTED';
+    if (attempt.obtainedMarks === null && typeof obtainedMarks === 'number') {
+      applyEvaluationIfMissing(existingStatus);
       await attempt.save();
     }
     const populatedExisting = await attemptModel
       .findById(attempt._id)
       .populate('studentId', 'name email registerNumber')
-      .populate('examId', 'title subject code externalId totalQuestions durationMinutes')
+      .populate(
+        'examId',
+        'title subject code externalId totalQuestions durationMinutes resultsPublished passFailEnabled passingMarks'
+      )
       .lean();
-    return serializeAttemptRow(populatedExisting);
+    return buildSafeSubmissionAck(populatedExisting, populatedExisting?.examId || examDoc);
   }
 
   if (attempt.status === 'Terminated' && isTermination) {
     if (attempt.obtainedMarks === null && typeof obtainedMarks === 'number') {
-      applyEvaluationIfMissing();
+      applyEvaluationIfMissing('TERMINATED');
       await attempt.save();
     }
     const populatedTerm = await attemptModel
       .findById(attempt._id)
       .populate('studentId', 'name email registerNumber')
-      .populate('examId', 'title subject code externalId totalQuestions durationMinutes')
+      .populate(
+        'examId',
+        'title subject code externalId totalQuestions durationMinutes resultsPublished passFailEnabled passingMarks'
+      )
       .lean();
-    return serializeAttemptRow(populatedTerm);
+    return buildSafeSubmissionAck(populatedTerm, populatedTerm?.examId || examDoc);
   }
 
   const now = new Date();
@@ -642,7 +786,9 @@ export async function submitStudentAttempt(
     attempt.fullscreenExitCount = fullscreenExitCount;
   }
 
-  applyEvaluationIfMissing();
+  const targetResultStatus =
+    isTermination || attemptStatus === 'TERMINATED' ? 'TERMINATED' : attemptStatus || 'SUBMITTED';
+  applyEvaluationIfMissing(targetResultStatus);
 
   if (isTermination || attemptStatus === 'TERMINATED') {
     attempt.status = 'Terminated';
@@ -674,7 +820,10 @@ export async function submitStudentAttempt(
   const populated = await attemptModel
     .findById(attempt._id)
     .populate('studentId', 'name email registerNumber')
-    .populate('examId', 'title subject code externalId totalQuestions durationMinutes')
+    .populate(
+      'examId',
+      'title subject code externalId totalQuestions durationMinutes resultsPublished passFailEnabled passingMarks'
+    )
     .lean();
 
   const row = serializeAttemptRow(populated);
@@ -687,7 +836,7 @@ export async function submitStudentAttempt(
       : `${row.studentName} submitted ${row.examName}.`,
     timestamp: now.toISOString(),
   });
-  return row;
+  return buildSafeSubmissionAck(populated, populated?.examId || examDoc);
 }
 
 export async function backfillStudentAttemptResult(
@@ -708,14 +857,18 @@ export async function backfillStudentAttemptResult(
   { examModel = Exam, attemptModel = ExamAttempt } = {}
 ) {
   let attempt = null;
+  let matchedExam = null;
   if (backendAttemptId && mongoose.Types.ObjectId.isValid(backendAttemptId)) {
     attempt = await attemptModel.findOne({ _id: backendAttemptId, studentId });
+    if (attempt && examModel?.findById) {
+      matchedExam = await examModel.findById(attempt.examId).lean();
+    }
   }
   if (!attempt && examId) {
     const examFilter = mongoose.Types.ObjectId.isValid(examId)
       ? { $or: [{ _id: examId }, { externalId: examId }] }
       : { externalId: examId };
-    const matchedExam = await examModel.findOne(examFilter).lean();
+    matchedExam = await examModel.findOne(examFilter).lean();
     if (matchedExam) {
       attempt = await attemptModel
         .findOne({
@@ -731,10 +884,24 @@ export async function backfillStudentAttemptResult(
     return { updated: false };
   }
 
+  const resultsPublished = Boolean(matchedExam?.resultsPublished);
+
   // Never overwrite existing marks once recorded
   if (attempt.obtainedMarks !== null && attempt.obtainedMarks !== undefined) {
-    return { updated: false, attemptId: String(attempt._id) };
+    return { updated: false, attemptId: String(attempt._id), resultsPublished };
   }
+
+  const finalStatus =
+    attemptStatus || (attempt.status === 'Terminated' ? 'TERMINATED' : 'SUBMITTED');
+  const authoritativePassFail = matchedExam
+    ? computePassFailStatus({
+        exam: matchedExam,
+        obtainedMarks,
+        attemptStatus: finalStatus,
+      }).passed
+    : typeof passed === 'boolean'
+    ? passed
+    : null;
 
   attempt.resultRefId = resultRefId || attempt.resultRefId || '';
   attempt.correctAnswers = correctAnswers;
@@ -743,12 +910,11 @@ export async function backfillStudentAttemptResult(
   attempt.obtainedMarks = obtainedMarks;
   attempt.maxMarks = maxMarks;
   attempt.percentage = percentage;
-  attempt.passed = passed;
-  attempt.attemptResultStatus =
-    attemptStatus || (attempt.status === 'Terminated' ? 'TERMINATED' : 'SUBMITTED');
+  attempt.passed = authoritativePassFail;
+  attempt.attemptResultStatus = finalStatus;
   await attempt.save();
 
-  return { updated: true, attemptId: String(attempt._id) };
+  return { updated: true, attemptId: String(attempt._id), resultsPublished };
 }
 
 function serializeResultRow(attempt) {
@@ -769,6 +935,12 @@ function serializeResultRow(attempt) {
   const answered = Number(attempt.answeredQuestionCount ?? 0);
   const hasEvaluatedScore =
     attempt.obtainedMarks !== null && attempt.obtainedMarks !== undefined;
+  const obtainedMarksVal = hasEvaluatedScore ? Number(attempt.obtainedMarks ?? 0) : null;
+  const passFail = computePassFailStatus({
+    exam,
+    obtainedMarks: obtainedMarksVal,
+    attemptStatus: resolvedAttemptStatus,
+  });
 
   return {
     id: attempt.resultRefId || String(attempt._id),
@@ -786,6 +958,9 @@ function serializeResultRow(attempt) {
     examTitle: exam?.title || 'Examination',
     subject: exam?.subject || '',
     examDate: exam?.examDate || '',
+    resultsPublished: Boolean(exam?.resultsPublished),
+    passFailEnabled: passFail.passFailEnabled,
+    passingMarks: passFail.passingMarks,
     totalQuestions,
     answeredQuestionCount: answered,
     correctAnswers: hasEvaluatedScore ? Number(attempt.correctAnswers ?? 0) : null,
@@ -793,15 +968,10 @@ function serializeResultRow(attempt) {
     unansweredQuestions: hasEvaluatedScore
       ? Number(attempt.unansweredQuestions ?? 0)
       : Math.max(0, totalQuestions - answered),
-    obtainedMarks: hasEvaluatedScore ? Number(attempt.obtainedMarks ?? 0) : null,
+    obtainedMarks: obtainedMarksVal,
     maxMarks: Number(attempt.maxMarks ?? exam?.totalMarks ?? 0),
     percentage: hasEvaluatedScore ? Number(attempt.percentage ?? 0) : null,
-    passed:
-      resolvedAttemptStatus === 'TERMINATED'
-        ? false
-        : hasEvaluatedScore
-        ? Boolean(attempt.passed)
-        : null,
+    passed: passFail.passed,
     hasEvaluatedScore,
     attemptStatus: resolvedAttemptStatus,
     terminationReason: attempt.terminationReason || null,
@@ -820,6 +990,59 @@ function serializeResultRow(attempt) {
             attempt.createdAt
         ).toISOString()
       : null,
+  };
+}
+
+function serializeStudentResultRow(attempt) {
+  const exam = attempt.examId && typeof attempt.examId === 'object' ? attempt.examId : null;
+  if (Boolean(exam?.resultsPublished)) {
+    return serializeResultRow(attempt);
+  }
+
+  // Strictly withhold all marks, percentages, pass/fail status, and answer breakdowns until admin publishes
+  const student =
+    attempt.studentId && typeof attempt.studentId === 'object' ? attempt.studentId : null;
+  const examMongoId = exam?._id ? String(exam._id) : String(attempt.examId);
+  const examExternalId = exam?.externalId || examMongoId;
+  const resolvedAttemptStatus =
+    attempt.attemptResultStatus ||
+    (attempt.status === 'Terminated' ? 'TERMINATED' : 'SUBMITTED');
+  const rawRegNo = typeof student?.registerNumber === 'string' ? student.registerNumber.trim() : '';
+
+  return {
+    id: attempt.resultRefId || String(attempt._id),
+    backendAttemptId: String(attempt._id),
+    attemptId: String(attempt._id),
+    attemptNumber: attempt.attemptNumber || 1,
+    studentId: student?._id ? String(student._id) : String(attempt.studentId),
+    studentName: student?.name || 'Student',
+    registerNumber: rawRegNo || 'Not Provided',
+    email: student?.email || '',
+    examId: examExternalId,
+    examMongoId,
+    examExternalId,
+    examCode: exam?.code || '',
+    examTitle: exam?.title || 'Examination',
+    subject: exam?.subject || '',
+    examDate: exam?.examDate || '',
+    resultsPublished: false,
+    passFailEnabled: Boolean(exam?.passFailEnabled),
+    attemptStatus: resolvedAttemptStatus,
+    submittedAt: (
+      attempt.submittedAt ||
+      attempt.terminatedAt ||
+      attempt.lastActivityAt ||
+      attempt.createdAt
+    )
+      ? new Date(
+          attempt.submittedAt ||
+            attempt.terminatedAt ||
+            attempt.lastActivityAt ||
+            attempt.createdAt
+        ).toISOString()
+      : null,
+    statusMessage:
+      'Your examination has been submitted successfully. Results will be announced by the examination administrator.',
   };
 }
 
@@ -845,25 +1068,35 @@ export async function getAdminExamResults(
       .populate('studentId', 'name email registerNumber')
       .populate(
         'examId',
-        'title subject code externalId examDate totalMarks passPercentage totalQuestions status'
+        'title subject code externalId examDate totalMarks passPercentage passFailEnabled passingMarks resultsPublished resultsPublishedAt totalQuestions status'
       )
       .sort({ submittedAt: -1, terminatedAt: -1, updatedAt: -1 })
       .lean(),
   ]);
 
-  const exams = examsRaw.map((ex) => ({
-    id: ex.externalId || String(ex._id),
-    mongoId: String(ex._id),
-    externalId: ex.externalId || String(ex._id),
-    code: ex.code || '',
-    title: ex.title,
-    subject: ex.subject,
-    examDate: ex.examDate || '',
-    totalMarks: Number(ex.totalMarks || 0),
-    passPercentage: Number(ex.passPercentage || 50),
-    totalQuestions: Number(ex.totalQuestions || 0),
-    status: ex.status,
-  }));
+  const exams = examsRaw.map((ex) => {
+    const passFailEnabled = Boolean(ex.passFailEnabled);
+    return {
+      id: ex.externalId || String(ex._id),
+      mongoId: String(ex._id),
+      externalId: ex.externalId || String(ex._id),
+      code: ex.code || '',
+      title: ex.title,
+      subject: ex.subject,
+      examDate: ex.examDate || '',
+      totalMarks: Number(ex.totalMarks || 0),
+      passPercentage: Number(ex.passPercentage || 50),
+      passFailEnabled,
+      passingMarks:
+        passFailEnabled && ex.passingMarks !== null && ex.passingMarks !== undefined
+          ? Number(ex.passingMarks)
+          : null,
+      resultsPublished: Boolean(ex.resultsPublished),
+      resultsPublishedAt: ex.resultsPublishedAt ? new Date(ex.resultsPublishedAt).toISOString() : null,
+      totalQuestions: Number(ex.totalQuestions || 0),
+      status: ex.status,
+    };
+  });
 
   const allSerialized = attemptsRaw.map(serializeResultRow);
   const searchLower = String(search || '').trim().toLowerCase();
@@ -876,8 +1109,8 @@ export async function getAdminExamResults(
       r.examMongoId === examId ||
       r.examExternalId === examId;
 
-    const isPass = r.attemptStatus !== 'TERMINATED' && r.passed === true;
-    const isFail = r.attemptStatus === 'TERMINATED' || r.passed === false;
+    const isPass = r.passFailEnabled && r.attemptStatus !== 'TERMINATED' && r.passed === true;
+    const isFail = r.attemptStatus === 'TERMINATED' || (r.passFailEnabled && r.passed === false);
     const matchResult =
       result === 'ALL' ||
       (result === 'PASS' && isPass) ||
@@ -930,12 +1163,12 @@ export async function getStudentOwnResults(
     .populate('studentId', 'name email registerNumber')
     .populate(
       'examId',
-      'title subject code externalId examDate totalMarks passPercentage totalQuestions status'
+      'title subject code externalId examDate totalMarks passPercentage passFailEnabled passingMarks resultsPublished resultsPublishedAt totalQuestions status'
     )
     .sort({ submittedAt: -1, terminatedAt: -1, updatedAt: -1 })
     .lean();
 
-  return attemptsRaw.map(serializeResultRow);
+  return attemptsRaw.map(serializeStudentResultRow);
 }
 
 export async function decideReattempt(

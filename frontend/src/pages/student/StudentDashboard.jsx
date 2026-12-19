@@ -14,10 +14,11 @@ import ExamCard from '../../components/ExamCard';
 import StatusBadge from '../../components/StatusBadge';
 import { useAuth } from '../../context/AuthContext';
 import { useExamPortal } from '../../context/ExamPortalContext';
+import { USE_MOCK_API } from '../../services/apiClient';
 import { examService } from '../../services/examService';
 import { studentService } from '../../services/studentService';
 import { formatDateTime } from '../../utils/dateUtils';
-import { mergeResultsWithBackend } from '../../utils/resultMerge';
+import { matchesExamIdentifier, mergeResultsWithBackend } from '../../utils/resultMerge';
 
 export default function StudentDashboard() {
   const { user } = useAuth();
@@ -25,6 +26,8 @@ export default function StudentDashboard() {
   const navigate = useNavigate();
 
   const [backendResults, setBackendResults] = useState([]);
+  const [backendResultsLoaded, setBackendResultsLoaded] = useState(USE_MOCK_API);
+  const [backendResultsError, setBackendResultsError] = useState(false);
   const [passwordModalExam, setPasswordModalExam] = useState(null);
   const [examPasswordInput, setExamPasswordInput] = useState('');
   const [pwError, setPwError] = useState('');
@@ -32,10 +35,13 @@ export default function StudentDashboard() {
 
   // Sync any local results lacking backend evaluation scores (safe idempotent backfill) & load DB results
   useEffect(() => {
-    if (!user) return undefined;
+    if (!user || USE_MOCK_API) return undefined;
     let active = true;
     const ownLocal = results.filter(
-      (r) => r.studentId === user.id || r.email === user.email
+      (r) =>
+        (r.studentId === user.id || r.email === user.email) &&
+        r.obtainedMarks !== undefined &&
+        r.obtainedMarks !== null
     );
     Promise.all(
       ownLocal.map((r) =>
@@ -50,7 +56,7 @@ export default function StudentDashboard() {
             obtainedMarks: Number(r.obtainedMarks ?? 0),
             maxMarks: Number(r.maxMarks ?? 0),
             percentage: Number(r.percentage ?? 0),
-            passed: Boolean(r.passed),
+            passed: typeof r.passed === 'boolean' ? r.passed : null,
             attemptStatus: r.attemptStatus || 'SUBMITTED',
           })
           .catch(() => null)
@@ -59,9 +65,16 @@ export default function StudentDashboard() {
       studentService
         .getResults()
         .then((rows) => {
-          if (active && Array.isArray(rows)) setBackendResults(rows);
+          if (!active) return;
+          setBackendResults(Array.isArray(rows) ? rows : []);
+          setBackendResultsLoaded(true);
+          setBackendResultsError(false);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (!active) return;
+          setBackendResultsLoaded(false);
+          setBackendResultsError(true);
+        });
     });
     return () => {
       active = false;
@@ -77,11 +90,48 @@ export default function StudentDashboard() {
     const localOwn = results.filter(
       (r) => r.studentId === user?.id || r.email === user?.email
     );
-    return mergeResultsWithBackend({
-      backendResults,
-      localResults: localOwn,
+    const merged = USE_MOCK_API
+      ? localOwn
+      : mergeResultsWithBackend({
+          backendResults,
+          localResults: localOwn,
+          examsList: exams,
+        });
+    return merged.map((r) => {
+      const matchedExam = exams.find((ex) => matchesExamIdentifier(r, ex.id, [ex]));
+      const passFailEnabled =
+        typeof r.passFailEnabled === 'boolean'
+          ? r.passFailEnabled
+          : Boolean(matchedExam?.passFailEnabled);
+      const isPublished = USE_MOCK_API
+        ? Boolean(matchedExam ? matchedExam.resultsPublished : r.resultsPublished)
+        : Boolean(
+            !backendResultsError &&
+              backendResultsLoaded &&
+              r._fromBackend &&
+              (matchedExam ? matchedExam.resultsPublished : r.resultsPublished)
+          );
+      if (!isPublished) {
+        return {
+          id: r.id,
+          backendAttemptId: r.backendAttemptId || null,
+          attemptNumber: r.attemptNumber || 1,
+          examId: r.examId,
+          examTitle: r.examTitle,
+          attemptStatus: r.attemptStatus || 'SUBMITTED',
+          submittedAt: r.submittedAt,
+          resultsPublished: false,
+          passFailEnabled,
+        };
+      }
+      return {
+        ...r,
+        resultsPublished: true,
+        passFailEnabled,
+        passed: passFailEnabled ? r.passed : null,
+      };
     });
-  }, [backendResults, results, user]);
+  }, [backendResults, backendResultsLoaded, backendResultsError, results, exams, user]);
 
   const availableExams = useMemo(
     () =>
@@ -274,24 +324,28 @@ export default function StudentDashboard() {
                     <p className="text-xs font-semibold text-tce-charcoal leading-snug">
                       {r.examTitle}
                     </p>
-                    <StatusBadge
-                      status={
-                        r.attemptStatus === 'TERMINATED'
-                          ? 'TERMINATED'
-                          : r.passed
-                          ? 'PASS'
-                          : 'FAIL'
-                      }
-                    />
+                    {!r.resultsPublished ? (
+                      <StatusBadge status="Results Hidden" />
+                    ) : r.attemptStatus === 'TERMINATED' ? (
+                      <StatusBadge status="TERMINATED" />
+                    ) : r.passFailEnabled ? (
+                      <StatusBadge status={r.passed ? 'PASS' : 'FAIL'} />
+                    ) : (
+                      <StatusBadge status={r.attemptStatus || 'SUBMITTED'} />
+                    )}
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-tce-muted">
-                    <span>
-                      Attempt #{r.attemptNumber || 1} •{' '}
-                      <strong className="text-tce-charcoal">
-                        {r.obtainedMarks}/{r.maxMarks}
-                      </strong>{' '}
-                      ({r.percentage}%)
-                    </span>
+                    {!r.resultsPublished ? (
+                      <span>Results will be announced by administrator</span>
+                    ) : (
+                      <span>
+                        Attempt #{r.attemptNumber || 1} •{' '}
+                        <strong className="text-tce-charcoal">
+                          {r.obtainedMarks}/{r.maxMarks}
+                        </strong>{' '}
+                        ({r.percentage}%)
+                      </span>
+                    )}
                     <span>{formatDateTime(r.submittedAt)}</span>
                   </div>
                 </div>
